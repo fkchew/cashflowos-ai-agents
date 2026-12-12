@@ -5,6 +5,7 @@ import Stat from '@/app/_components/Stat'
 import { requirePage } from '@/lib/auth'
 import { can } from '@/lib/perms'
 import { getSalesMonth, getMonthlyTrend, rm2 } from '@/lib/sales'
+import { getForecast } from '@/lib/sales-insights'
 import SalesChart from '@/app/_components/SalesChart'
 import SalesTrend from '@/app/_components/SalesTrend'
 
@@ -42,6 +43,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     show.sales ? getMonthlyTrend() : Promise.resolve([]),
   ])
   const funnel = getFunnel(rows)
+  const forecast = show.sales && trend.length ? await getForecast(trend) : null
 
   // ── Sales this year so far: every loaded month in the newest year ──
   const ytd = (() => {
@@ -110,6 +112,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <Stat label="Avg per month" value={rm2(ytd.sales / ytd.months)} />
                 <Stat label="Best month" value={`${ytd.best.short} · ${rm2(ytd.best.sales)}`} />
               </div>
+              {forecast ? (
+                <div className="grid">
+                  {forecast.months.map(m => <Stat key={m.month} label={`${m.short} forecast`} value={rm2(m.sales)} href="/sales" />)}
+                  <Stat label={`Next ${forecast.months.length} months`} value={rm2(forecast.total)} href="/sales" />
+                </div>
+              ) : null}
             </>
           ) : null}
           <p className="rowlabel" style={{ marginTop: 22 }}>Sales · Shopee · {sales.label}</p>

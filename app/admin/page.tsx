@@ -4,8 +4,10 @@ import { PERM_TABS, type Perms } from '@/lib/perms'
 import { FORMS } from '@/lib/fields'
 import { rm } from '@/lib/records'
 import AdminForm from './AdminForm'
+import { recentSyncs } from '@/lib/sales-sync'
+import { driveConfigured, driveAccount } from '@/lib/drive'
 import {
-  approveUser, rejectUser, savePerms, setUserStatus, resetPassword, createUser, restoreRecord, deleteRecord,
+  approveUser, rejectUser, savePerms, setUserStatus, resetPassword, createUser, restoreRecord, deleteRecord, syncDriveNow,
 } from './actions'
 
 export const dynamic = 'force-dynamic'
@@ -37,6 +39,7 @@ function PermFields({ perms }: { perms?: Perms }) {
 
 export default async function Admin() {
   await requireAdmin()
+  const syncs = await recentSyncs(15)
   const [usersRes, activityRes, archivedRes] = await Promise.all([
     supabase.from('app_users')
       .select('id, username, full_name, phone, status, perms, created_at, last_login_at, must_change_password')
@@ -60,6 +63,7 @@ export default async function Admin() {
         <a href="#staff">Staff ({staff.length})</a>
         <a href="#add">Add staff</a>
         <a href="#activity">Activity</a>
+        <a href="#drive">Drive sync</a>
         <a href="#archived">Archived{archived.length ? ` (${archived.length})` : ''}</a>
       </nav>
 
@@ -156,6 +160,33 @@ export default async function Admin() {
       )}
 
       {/* ── Archived ─────────────────────────────────────────────── */}
+      {/* ── Google Drive sync ───────────────────────────────────── */}
+      <p className="rowlabel" id="drive">Google Drive sync · Sales Data folder</p>
+      <div className="agent-card">
+        {driveConfigured() ? (
+          <p className="ac-role">🤖 Connected as <code>{driveAccount()}</code>. New or changed Shopee files are imported every morning (8am).</p>
+        ) : (
+          <p className="ac-role">⚪ Not connected yet. Add <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> and <code>DRIVE_FOLDER_ID</code> in Vercel, then redeploy.</p>
+        )}
+        <AdminForm action={syncDriveNow} label="🔄 Sync now" inline />
+        <AdminForm action={syncDriveNow} label="Re-import every file" ghost inline confirmText="Re-read every file in the folder? Existing figures are updated, nothing is deleted.">
+          <input type="hidden" name="force" value="1" />
+        </AdminForm>
+        {syncs.length ? (
+          <table className="tbl" style={{ marginTop: 12 }}>
+            <thead><tr><th>File</th><th>Type</th><th>Result</th><th>When</th></tr></thead>
+            <tbody>{syncs.map(s => (
+              <tr key={s.name + s.synced_at}>
+                <td data-label="File">{s.name}</td>
+                <td data-label="Type">{s.kind === 'shop_stats' ? 'Shop stats' : s.kind === 'ads' ? 'Ads report' : '—'}</td>
+                <td data-label="Result">{s.status === 'imported' ? '✅ ' : s.status === 'error' ? '⚠️ ' : '⏭️ '}{s.message}</td>
+                <td data-label="When">{when(s.synced_at)}</td>
+              </tr>))}
+            </tbody>
+          </table>
+        ) : <p className="cap" style={{ marginTop: 10 }}>No files synced yet.</p>}
+      </div>
+
       <p className="rowlabel" id="archived">Archived entries</p>
       {archived.length === 0 ? (
         <div className="empty">Nothing archived. When someone archives an entry it lands here, and you can restore it or delete it for good.</div>

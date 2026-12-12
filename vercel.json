@@ -1,5 +1,12 @@
 {
   "crons": [
-    { "path": "/api/cron-daily", "schedule": "0 1 * * *" }
+    {
+      "path": "/api/drive-sync",
+      "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/cron-daily",
+      "schedule": "0 1 * * *"
+    }
   ]
 }

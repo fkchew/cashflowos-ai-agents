@@ -5,6 +5,8 @@ import { getSalesMonth, getMonthlyTrend, salesMonths, monthLabel } from '@/lib/s
 import Stat from '@/app/_components/Stat'
 import SalesChart from '@/app/_components/SalesChart'
 import SalesTrend from '@/app/_components/SalesTrend'
+import { SalesInsights, SalesForecast } from '@/app/_components/SalesInsights'
+import { getInsights, getForecast, insightMonths } from '@/lib/sales-insights'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +17,8 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
   const { m } = await searchParams
   const months = await salesMonths()
   const pick = m && months.includes(m) ? m : months[0]
-  const [s, trend] = await Promise.all([pick ? getSalesMonth(pick) : Promise.resolve(null), getMonthlyTrend()])
+  const [s, trend, detailMonths] = await Promise.all([pick ? getSalesMonth(pick) : Promise.resolve(null), getMonthlyTrend(), insightMonths()])
+  const [insights, forecast] = await Promise.all([pick ? getInsights(pick) : Promise.resolve(null), getForecast(trend)])
 
   if (!s?.placed) {
     return (
@@ -42,6 +45,7 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
       ) : null}
 
       <SalesTrend months={trend} current={s.month} />
+      {forecast ? <SalesForecast f={forecast} /> : null}
 
       <p className="rowlabel" style={{ marginTop: 6 }}>{s.label}</p>
       <div className="grid">
@@ -58,6 +62,8 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
         <Stat label="Cancelled" value={`${n(p.cancelled_orders)} · ${rm(p.cancelled_sales ?? 0)}`} />
         <Stat label="Returned / refunded" value={`${n(p.returned_orders)} · ${rm(p.returned_sales ?? 0)}`} />
       </div>
+
+      {insights ? <SalesInsights i={insights} firstDetail={detailMonths.length ? monthLabel(detailMonths[detailMonths.length - 1]) : undefined} /> : null}
 
       <p className="rowlabel" style={{ marginTop: 18 }}>Daily sales</p>
       <SalesChart days={s.days} />

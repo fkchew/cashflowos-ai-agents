@@ -355,3 +355,13 @@ a.btn { display: inline-block; text-decoration: none; }
 .tr-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--clay-tint-2); vertical-align: -1px; }
 .tr-key.paid { background: rgba(16,40,127,.55); }
 @media (max-width: 520px) { .tr-bars { gap: 4px; } .tr-val { font-size: 9.5px; } .tr-lbl { font-size: 11px; } }
+
+/* Sales insights: where sales came from */
+.mix { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-13); padding: 12px 14px; display: grid; gap: 10px; }
+.mix-row { display: grid; grid-template-columns: 140px 1fr auto; gap: 10px; align-items: center; font-size: 14px; color: var(--ink); }
+.mix-name { color: var(--ink-soft); }
+.mix-track { height: 10px; background: var(--line); border-radius: 6px; overflow: hidden; }
+.mix-bar { display: block; height: 100%; background: var(--clay); border-radius: 6px; min-width: 2px; }
+.mix-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mix-val small { color: var(--ink-soft); }
+@media (max-width:520px){ .mix-row { grid-template-columns: 1fr auto; } .mix-track { grid-column: 1 / -1; order: 3; } }

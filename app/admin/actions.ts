@@ -122,3 +122,18 @@ export async function deleteRecord(_p: AdminResult, form: FormData): Promise<Adm
   await logActivity('admin', 'deleted', `Permanently deleted ${FORMS[r.category]?.noun ?? 'entry'}: ${r.title}`, id)
   return done(`Deleted "${r.title}" for good.`)
 }
+
+/** Pull new/changed files from the Google Drive "Sales Data" folder right now. */
+export async function syncDriveNow(_p: AdminResult, form: FormData): Promise<AdminResult> {
+  const s = await sessionFor('admin')
+  if (!s) return NOT_ADMIN
+  const { syncDrive } = await import('@/lib/sales-sync')
+  const r = await syncDrive({ force: form.get('force') === '1' })
+  if (r.imported.length) {
+    revalidatePath('/sales'); revalidatePath('/')
+    await logActivity('admin', 'drive_sync', `Drive sync: ${r.message}`)
+  }
+  revalidatePath('/admin')
+  const detail = [...r.imported.map(f => `✅ ${f.name}`), ...r.errors.map(f => `⚠️ ${f.name}: ${f.note}`)].join(' · ')
+  return { ok: r.ok, message: r.message + (detail ? ` — ${detail}` : '') }
+}

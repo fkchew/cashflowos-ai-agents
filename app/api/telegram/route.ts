@@ -66,7 +66,7 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024 // ~8 MB — reject bigger BEFORE downloa
 const HELP_CARD =
   `🤖 <b>${jarvisName()}</b> — I run your business from your records. Ask me anything:\n\n` +
   `💰 <b>Money</b> — "cash in this week?" · "who owes me?" · "overdue invoices?"\n` +
-  `📈 <b>Sales</b> — "June sales?" · "sales so far this year?" · "best day in May?"\n` +
+  `📈 <b>Sales</b> — "June sales?" · "best sellers?" · "Shopee Ads ROAS?" · "forecast next 3 months?"\n` +
   `🏞️ <b>Pipeline</b> — "open leads?" · "pipeline value?" · "pending vs won?"\n` +
   `✅ <b>Tasks</b> — "what's due this week?"\n` +
   `📣 <b>Content</b> — "what's scheduled?"\n` +

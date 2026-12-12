@@ -1,5 +1,6 @@
 import 'server-only'
 import { getMonthlyTrend, getSalesMonth, salesMonths, rm2 } from './sales'
+import { getInsights, getForecast, insightMonths } from './sales-insights'
 
 // The bot's READ-ONLY window into marketplace sales (Shopee Shop Stats, the
 // sales_stats table — separate from the records table the other bot tools read).
@@ -10,9 +11,13 @@ export const SALES_TOOL = {
   description:
     'Get Shopee marketplace SALES (shop sales, orders, visitors, conversion, paid vs placed, ' +
     'cancelled/returned). Use this for ANY sales question ("June sales?", "sales so far this year?", ' +
-    '"best month?", "best day in May?", "how many orders?", "sales trend?"). This is NOT cash in/out ' +
+    '"best month?", "best day in May?", "how many orders?", "sales trend?", "forecast next 3 months?", ' +
+    '"best-selling products?", "what should I restock?", "is Shopee Ads worth it / ROAS?", "where do buyers come from?"). ' +
+    'This is NOT cash in/out ' +
     '(use get_cash_summary for that). Leave month empty for the overview: every month loaded, year-to-date ' +
-    'totals, best month, latest vs previous month. Give a month to get that month in detail with its days.',
+    'totals, best month, latest vs previous month, and a 3-month sales forecast. Give a month to get that month in detail: ' +
+    'its days, where sales came from, traffic sources, Shopee Ads spend/ROAS and best-selling products (product, traffic and ' +
+    'ads detail only exists for months listed in detail_months).',
   input_schema: {
     type: 'object' as const,
     properties: {
@@ -42,6 +47,8 @@ export async function runSalesTool(input: any): Promise<string> {
       const best = ytd.reduce((a, b) => (b.sales > a.sales ? b : a))
       const worst = ytd.reduce((a, b) => (b.sales < a.sales ? b : a))
       const last = months[months.length - 1]
+      const fc = await getForecast(months)
+      const detail = await insightMonths()
       const prev = months[months.length - 2]
       return JSON.stringify({
         channel: 'Shopee',
@@ -61,6 +68,14 @@ export async function runSalesTool(input: any): Promise<string> {
         latest_vs_previous: prev
           ? { latest: last.label, previous: prev.label, change_pct: pct(last.sales, prev.sales) }
           : null,
+        forecast: fc ? {
+          note: 'Rough estimate from the loaded months, not a promise. ' + fc.method,
+          based_on: fc.basedOn,
+          months: fc.months.map(m => ({ month: m.label, estimate: rm2(m.sales), range: `${rm2(m.low)} – ${rm2(m.high)}`, paid_estimate: rm2(m.paid) })),
+          total: rm2(fc.total), total_range: `${rm2(fc.totalLow)} – ${rm2(fc.totalHigh)}`,
+          trend_per_month: rm2(fc.trendPerMonth),
+        } : null,
+        detail_months: detail,
       })
     }
 
@@ -81,6 +96,21 @@ export async function runSalesTool(input: any): Promise<string> {
       orders: d.orders ?? 0,
     }))
     const top = [...days].sort((a, b) => b.sales - a.sales).slice(0, 5)
+    const ins = await getInsights(m.month)
+    const insight = ins.hasDetail ? {
+      sales_by_channel: ins.mix.map(x => ({ channel: x.source, sales: rm2(x.sales), share_pct: ins.total ? Math.round((x.sales / ins.total) * 100) : null })),
+      channel_note: 'Shopee Ads sales overlap with the other channels (an ad click still lands on a product listing).',
+      shopee_ads: ins.ads ? {
+        spend: rm2(ins.ads.expense), sales_from_ads: rm2(ins.ads.sales), roas: ins.ads.roas,
+        share_of_sales_pct: ins.ads.share !== null ? Math.round(ins.ads.share * 100) : null,
+        cost_per_order: ins.ads.costPerOrder !== null ? rm2(ins.ads.costPerOrder) : null, orders: ins.ads.orders,
+      } : null,
+      ad_campaigns: ins.campaigns.slice(0, 10).map(c => ({ ad: c.ad_name, spend: rm2(c.expense ?? 0), sales: rm2(c.gmv ?? 0), roas: c.roas })),
+      traffic_sources: ins.sources.slice(0, 8).map(x => ({ source: x.source, sales: rm2(x.sales), views: x.impressions, clicks: x.clicks, orders: x.orders, conversion_pct: x.conversion_rate })),
+      best_sellers: ins.products.slice(0, 8).map(p => ({ product: p.product, sales: rm2(p.sales), units: p.units, clicks: p.clicks })),
+      clicked_not_bought: ins.noSales.slice(0, 5).map(p => ({ product: p.product, clicks: p.clicks })),
+      products_note: 'Shopee lists only the top products per channel, not the full catalogue.',
+    } : { note: 'No product/traffic/ads detail in this month\'s Shopee export.' }
     return JSON.stringify({
       channel: 'Shopee',
       month: m.label,
@@ -97,6 +127,7 @@ export async function runSalesTool(input: any): Promise<string> {
       returned: { orders: p.returned_orders, sales: p.returned_sales != null ? rm2(p.returned_sales) : null },
       best_days: top.map(d => ({ date: d.date, sales: rm2(d.sales), orders: d.orders })),
       zero_sale_days: days.filter(d => d.sales === 0).length,
+      insight,
       days,
     })
   } catch (e) {
