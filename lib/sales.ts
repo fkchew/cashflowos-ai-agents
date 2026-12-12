@@ -66,3 +66,25 @@ export async function getSalesMonth(month?: string, channel = 'shopee'): Promise
 
 /** Money with exactly two decimals, e.g. RM 18,505.10 (sales figures). */
 export const rm2 = (n: number) => 'RM ' + Number(n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+export type MonthTotal = { month: string; label: string; short: string; sales: number; paid: number; orders: number }
+
+/** Month-by-month totals (placed sales, paid sales, orders), oldest first. */
+export async function getMonthlyTrend(channel = 'shopee'): Promise<MonthTotal[]> {
+  if (!supabaseConfigured) return []
+  const { data } = await supabase.from('sales_stats').select('order_type, period_start, period_end, sales, orders')
+    .eq('channel', channel).in('order_type', ['placed', 'paid']).order('period_start')
+  const byMonth = new Map<string, MonthTotal>()
+  for (const r of data ?? []) {
+    if (r.period_start === r.period_end) continue           // month summary rows only
+    const ym = r.period_start.slice(0, 7)
+    const t = byMonth.get(ym) ?? {
+      month: ym, label: monthLabel(ym), sales: 0, paid: 0, orders: 0,
+      short: new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-MY', { month: 'short' }),
+    }
+    if (r.order_type === 'placed') { t.sales = Number(r.sales); t.orders = Number(r.orders ?? 0) }
+    else t.paid = Number(r.sales)
+    byMonth.set(ym, t)
+  }
+  return [...byMonth.values()]
+}

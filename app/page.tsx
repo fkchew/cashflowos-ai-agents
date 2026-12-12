@@ -4,8 +4,9 @@ import FunnelBar from '@/app/_components/FunnelBar'
 import Stat from '@/app/_components/Stat'
 import { requirePage } from '@/lib/auth'
 import { can } from '@/lib/perms'
-import { getSalesMonth, rm2 } from '@/lib/sales'
+import { getSalesMonth, getMonthlyTrend, rm2 } from '@/lib/sales'
 import SalesChart from '@/app/_components/SalesChart'
+import SalesTrend from '@/app/_components/SalesTrend'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,12 +35,30 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     yes: can(a, 'approvals'),
     sales: can(a, 'sales'),
   }
-  const [rows, waiting, sales] = await Promise.all([
+  const [rows, waiting, sales, trend] = await Promise.all([
     getRecords(),
     show.yes ? proposedCount() : Promise.resolve(0),
     show.sales ? getSalesMonth() : Promise.resolve(null),
+    show.sales ? getMonthlyTrend() : Promise.resolve([]),
   ])
   const funnel = getFunnel(rows)
+
+  // ── Sales this year so far: every loaded month in the newest year ──
+  const ytd = (() => {
+    if (!trend.length) return null
+    const year = trend[trend.length - 1].month.slice(0, 4)
+    const ms = trend.filter(m => m.month.startsWith(year))
+    const best = ms.reduce((a, b) => (b.sales > a.sales ? b : a))
+    return {
+      year,
+      range: ms.length > 1 ? `${ms[0].short}–${ms[ms.length - 1].short}` : ms[0].short,
+      months: ms.length,
+      sales: ms.reduce((a, m) => a + m.sales, 0),
+      paid: ms.reduce((a, m) => a + m.paid, 0),
+      orders: ms.reduce((a, m) => a + m.orders, 0),
+      best,
+    }
+  })()
 
   // ── The Money row ───────────────────────────────────────────────
   const sum = (cat: string, statuses?: string[]) =>
@@ -81,6 +100,18 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {/* Row 3 — marketplace sales (latest month loaded) */}
       {show.sales && sales?.placed ? (
         <>
+          {ytd ? (
+            <>
+              <p className="rowlabel" style={{ marginTop: 22 }}>Sales · Shopee · {ytd.year} so far ({ytd.range})</p>
+              <div className="grid">
+                <Stat label={`Sales ${ytd.year}`} value={rm2(ytd.sales)} href="/sales" />
+                <Stat label="Paid sales" value={rm2(ytd.paid)} />
+                <Stat label="Orders" value={ytd.orders.toLocaleString('en-MY')} />
+                <Stat label="Avg per month" value={rm2(ytd.sales / ytd.months)} />
+                <Stat label="Best month" value={`${ytd.best.short} · ${rm2(ytd.best.sales)}`} />
+              </div>
+            </>
+          ) : null}
           <p className="rowlabel" style={{ marginTop: 22 }}>Sales · Shopee · {sales.label}</p>
           <div className="grid">
             <Stat label="Sales" value={rm2(sales.placed.sales)} href="/sales" />
@@ -89,6 +120,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Stat label="Visitors" value={(sales.placed.visitors ?? 0).toLocaleString('en-MY')} />
             <Stat label="Conversion" value={`${(sales.placed.conversion_rate ?? 0).toFixed(2)}%`} />
           </div>
+          <SalesTrend months={trend} current={sales.month} />
+          <p className="rowlabel" style={{ marginTop: 6 }}>{sales.label} · day by day</p>
           <SalesChart days={sales.days} />
         </>
       ) : null}

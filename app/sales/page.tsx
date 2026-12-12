@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { requirePage } from '@/lib/auth'
 import { rm2 as rm } from '@/lib/sales'
-import { getSalesMonth, salesMonths, monthLabel } from '@/lib/sales'
+import { getSalesMonth, getMonthlyTrend, salesMonths, monthLabel } from '@/lib/sales'
 import Stat from '@/app/_components/Stat'
 import SalesChart from '@/app/_components/SalesChart'
+import SalesTrend from '@/app/_components/SalesTrend'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,7 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
   const { m } = await searchParams
   const months = await salesMonths()
   const pick = m && months.includes(m) ? m : months[0]
-  const s = pick ? await getSalesMonth(pick) : null
+  const [s, trend] = await Promise.all([pick ? getSalesMonth(pick) : Promise.resolve(null), getMonthlyTrend()])
 
   if (!s?.placed) {
     return (
@@ -40,6 +41,9 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
         </nav>
       ) : null}
 
+      <SalesTrend months={trend} current={s.month} />
+
+      <p className="rowlabel" style={{ marginTop: 6 }}>{s.label}</p>
       <div className="grid">
         <Stat label="Sales" value={rm(p.sales)} />
         <Stat label="Paid sales" value={rm(paid?.sales ?? 0)} />
