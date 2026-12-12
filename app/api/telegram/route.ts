@@ -14,6 +14,7 @@ import { getRecords, rm, todayISO } from '@/lib/records'
 import { claim, executeClaimed, summarizeResult, undoAction, runAutopilot, proposeAndNotify } from '@/lib/actions'
 import { readImage, type VisionResult } from '@/lib/vision'
 import { BOT_TOOLS, runBotTool } from '@/lib/bot-tools'
+import { SALES_TOOL, runSalesTool } from '@/lib/bot-sales'
 import { BOT_ACTION_TOOLS, ACTION_TOOL_NAMES, runBotAction } from '@/lib/bot-actions'
 import { SCHEDULED } from '@/agents/registry'
 import { jarvisIdentity, jarvisName } from '@/jarvis/config'
@@ -65,6 +66,7 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024 // ~8 MB — reject bigger BEFORE downloa
 const HELP_CARD =
   `🤖 <b>${jarvisName()}</b> — I run your business from your records. Ask me anything:\n\n` +
   `💰 <b>Money</b> — "cash in this week?" · "who owes me?" · "overdue invoices?"\n` +
+  `📈 <b>Sales</b> — "June sales?" · "sales so far this year?" · "best day in May?"\n` +
   `🏞️ <b>Pipeline</b> — "open leads?" · "pipeline value?" · "pending vs won?"\n` +
   `✅ <b>Tasks</b> — "what's due this week?"\n` +
   `📣 <b>Content</b> — "what's scheduled?"\n` +
@@ -345,11 +347,12 @@ async function answerWithTools(chatId: number, text: string, apiKey: string): Pr
     // This is CONTEXT ONLY. The rules below are absolute and come after it on
     // purpose, so nothing in the business profile can widen what Jarvis may do.
     jarvisIdentity() +
-    `You have READ tools (cash, funnel/pipeline, leads, invoices/owed, tasks, content, follow-ups, ` +
+    `You have READ tools (Shopee sales via get_sales, cash, funnel/pipeline, leads, invoices/owed, tasks, content, follow-ups, ` +
     `triage) and ACTION tools that DO things. Chain tools when useful (e.g. who_to_followup → ` +
     `draft_followup; or find an invoice → mark_invoice_paid). Keep replies short. Telegram formatting: ` +
     `<b>,<i>,<code> only.\n` +
-    `GROUNDING: always base money/pipeline answers on a tool result — never guess a number.\n` +
+    `GROUNDING: always base money/pipeline/sales answers on a tool result — never guess a number. ` +
+    `"Sales" means Shopee shop sales → get_sales (not cash_in records).\n` +
     `ACTING — the autonomy dial: for add_task / add_lead / a small log_expense the tool runs it ` +
     `immediately; tell the owner it's done and include the exact /undo-<id> the tool returned. For ` +
     `log_cash_in / mark_invoice_paid / update_lead_status / a big log_expense the tool only PROPOSES ` +
@@ -373,7 +376,7 @@ async function answerWithTools(chatId: number, text: string, apiKey: string): Pr
         model: 'claude-haiku-4-5',
         max_tokens: 1024,
         system,
-        tools: [...BOT_TOOLS, ...BOT_ACTION_TOOLS] as any,
+        tools: [...BOT_TOOLS, SALES_TOOL, ...BOT_ACTION_TOOLS] as any,
         messages,
       })
 
@@ -409,7 +412,9 @@ async function answerWithTools(chatId: number, text: string, apiKey: string): Pr
       messages.push({ role: 'assistant', content: res.content })
       const toolResults: Anthropic.ToolResultBlockParam[] = await Promise.all(
         toolUses.map(async t => {
-          const out = ACTION_TOOL_NAMES.has(t.name)
+          const out = t.name === SALES_TOOL.name
+            ? await runSalesTool(t.input)
+            : ACTION_TOOL_NAMES.has(t.name)
             ? await runBotAction(t.name, t.input, { chatId, thresholdRM: threshold(), rows })
             : runBotTool(t.name, t.input, rows)
           return {
