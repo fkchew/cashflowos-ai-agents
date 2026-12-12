@@ -4,6 +4,8 @@ import FunnelBar from '@/app/_components/FunnelBar'
 import Stat from '@/app/_components/Stat'
 import { requirePage } from '@/lib/auth'
 import { can } from '@/lib/perms'
+import { getSalesMonth, rm2 } from '@/lib/sales'
+import SalesChart from '@/app/_components/SalesChart'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,8 +32,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     cashIn: can(a, 'cash_in'),
     cashOut: can(a, 'cash_out'),
     yes: can(a, 'approvals'),
+    sales: can(a, 'sales'),
   }
-  const [rows, waiting] = await Promise.all([getRecords(), show.yes ? proposedCount() : Promise.resolve(0)])
+  const [rows, waiting, sales] = await Promise.all([
+    getRecords(),
+    show.yes ? proposedCount() : Promise.resolve(0),
+    show.sales ? getSalesMonth() : Promise.resolve(null),
+  ])
   const funnel = getFunnel(rows)
 
   // ── The Money row ───────────────────────────────────────────────
@@ -71,7 +78,22 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </>
       ) : null}
 
-      {!show.funnel && !show.cashIn && !show.cashOut && !show.yes ? (
+      {/* Row 3 — marketplace sales (latest month loaded) */}
+      {show.sales && sales?.placed ? (
+        <>
+          <p className="rowlabel" style={{ marginTop: 22 }}>Sales · Shopee · {sales.label}</p>
+          <div className="grid">
+            <Stat label="Sales" value={rm2(sales.placed.sales)} href="/sales" />
+            <Stat label="Orders" value={(sales.placed.orders ?? 0).toLocaleString('en-MY')} />
+            <Stat label="Avg per order" value={rm2(sales.placed.orders ? sales.placed.sales / sales.placed.orders : 0)} />
+            <Stat label="Visitors" value={(sales.placed.visitors ?? 0).toLocaleString('en-MY')} />
+            <Stat label="Conversion" value={`${(sales.placed.conversion_rate ?? 0).toFixed(2)}%`} />
+          </div>
+          <SalesChart days={sales.days} />
+        </>
+      ) : null}
+
+      {!show.funnel && !show.cashIn && !show.cashOut && !show.yes && !show.sales ? (
         <div className="empty">Use the menu to open the sections you have access to.</div>
       ) : null}
     </>

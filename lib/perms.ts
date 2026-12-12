@@ -3,7 +3,7 @@
 // staff get a per-tab level: none | view | edit.
 
 export type TabKey =
-  | 'cash_in' | 'cash_out' | 'leads' | 'customers' | 'content' | 'tasks'
+  | 'sales' | 'cash_in' | 'cash_out' | 'leads' | 'customers' | 'content' | 'tasks'
   | 'approvals' | 'employees' | 'vault'
 
 export type Level = 'none' | 'view' | 'edit'
@@ -12,6 +12,7 @@ export type Perms = Partial<Record<TabKey, Level>>
 // Every tab staff can be given access to. `editable` = the tab has add/edit forms.
 // `category` = the records category the tab owns (for the add/edit forms).
 export const PERM_TABS: { key: TabKey; href: string; label: string; editable: boolean; category?: string }[] = [
+  { key: 'sales',     href: '/sales',     label: 'Sales',        editable: false },
   { key: 'cash_in',   href: '/cash-in',   label: 'Cash In',      editable: true,  category: 'cash_in' },
   { key: 'cash_out',  href: '/cash-out',  label: 'Cash Out',     editable: true,  category: 'cash_out' },
   { key: 'leads',     href: '/leads',     label: 'Leads',        editable: true,  category: 'lead' },

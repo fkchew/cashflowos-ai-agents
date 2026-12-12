@@ -12,6 +12,7 @@ export const NAV_GROUPS: { label: string; tabs: { href: string; label: string }[
     { href: '/', label: 'Dashboard' },
   ] },
   { label: 'Money', tabs: [
+    { href: '/sales', label: 'Sales' },
     { href: '/cash-in', label: 'Cash In' },
     { href: '/cash-out', label: 'Cash Out' },
   ] },

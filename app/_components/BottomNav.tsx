@@ -16,6 +16,7 @@ const PRIMARY_ALL = [
 
 // Everything not on the bottom bar lives in the More sheet.
 const MORE_ALL: MoreTab[] = [
+  { href: '/sales', label: 'Sales', ico: '📈' },
   { href: '/leads', label: 'Leads', ico: '🧲' },
   { href: '/customers', label: 'Customers', ico: '🧑‍🤝‍🧑' },
   { href: '/content', label: 'Content', ico: '📣' },
