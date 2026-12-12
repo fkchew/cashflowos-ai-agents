@@ -6,10 +6,11 @@ import ConnStatus from './_components/ConnStatus'
 import { getPendingCount } from '@/lib/records'
 
 export const metadata: Metadata = {
-  title: 'CashFlowOS AI Agents 🤖',
+  title: 'ZUS Furniture',
   description: 'Your Money Robot — one AI HQ for the whole business.',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'CashFlowOS', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'ZUS Furniture', statusBarStyle: 'default' },
+  icons: { icon: '/icons/logo.png', apple: '/icons/apple-touch-icon.png' },
 }
 
 // theme-color drives the phone status-bar tint when installed to the home screen.
@@ -27,7 +28,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <div className="app">
           {/* Desktop sidebar — hidden on phones (BottomNav takes over ≤768px). */}
           <aside className="side">
-            <div className="brand"><span className="logo" aria-hidden="true">🤖</span> CashFlowOS AI Agents</div>
+            <div className="brand"><img className="logo" src="/icons/logo.png" alt="" aria-hidden="true" /> ZUS Furniture</div>
             <Nav pendingCount={pending} />
             <p className="hint">One <code>records</code> table behind every tab. Your robots live in <code>agents/</code>.</p>
           </aside>
