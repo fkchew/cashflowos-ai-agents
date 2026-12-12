@@ -1,66 +1,76 @@
 import { NextResponse } from 'next/server'
 import crypto from 'crypto'
+import { supabase, supabaseConfigured } from '@/lib/supabase'
+import { COOKIE, COOKIE_OPTS, adminToken, staffToken, verifyPassword } from '@/lib/auth'
 
-// 🔒 Don't edit — this keeps your robot safe.
-// Checks the passcode and, on success, hands back an opaque session cookie.
-//
-// Two safety details worth knowing:
-//  1) TIMING-SAFE compare. We hash BOTH the submitted code and APP_PASSCODE to
-//     fixed 32-byte SHA-256 digests, then crypto.timingSafeEqual them. Hashing
-//     first guarantees equal length (timingSafeEqual throws on length mismatch)
-//     AND means the comparison time never leaks the passcode's length.
-//  2) The cookie is NEVER the raw passcode. It's `nonce.HMAC(nonce)` — an opaque
-//     token signed with your passcode as the server secret. Nobody can read your
-//     passcode out of it, and it can't be forged without the secret.
+// 🔒 Two ways in:
+//   { passcode }            → the owner (admin, full access)
+//   { username, password }  → an approved staff member (their ticked tabs only)
+// Passcode check is timing-safe (both sides hashed to fixed length first).
+// Staff accounts lock for 15 minutes after 8 wrong passwords in a row.
 
-export const runtime = 'nodejs'   // needs Node crypto, not the edge runtime
+export const runtime = 'nodejs'
+
+const MAX_FAILS = 8
+const LOCK_MINUTES = 15
 
 export async function POST(req: Request) {
   const passcode = (process.env.APP_PASSCODE ?? '').trim()
-
-  // No passcode configured → nothing to check. Tell the client calmly; the app
-  // isn't gated in this state anyway (see proxy.ts).
   if (!passcode) {
     return NextResponse.json({ ok: false, reason: 'no_passcode_set' }, { status: 200 })
   }
 
-  // Accept either JSON {passcode} or a posted form field, so the login page can be
-  // simple. Never throw on a malformed body — just treat it as an empty attempt.
-  let submitted = ''
-  try {
-    const ct = req.headers.get('content-type') || ''
-    if (ct.includes('application/json')) {
-      const body = await req.json().catch(() => null)
-      if (body && typeof body.passcode === 'string') submitted = body.passcode
-    } else {
-      const form = await req.formData().catch(() => null)
-      const v = form?.get('passcode')
-      if (typeof v === 'string') submitted = v
+  const body = await req.json().catch(() => ({} as Record<string, unknown>))
+
+  // ── Owner passcode ────────────────────────────────────────────────────────
+  if (typeof body.passcode === 'string') {
+    const a = crypto.createHash('sha256').update(body.passcode.trim()).digest()
+    const b = crypto.createHash('sha256').update(passcode).digest()
+    if (!crypto.timingSafeEqual(a, b)) {
+      return NextResponse.json({ ok: false, reason: 'wrong_passcode' }, { status: 401 })
     }
-  } catch {
-    submitted = ''
+    const res = NextResponse.json({ ok: true })
+    res.cookies.set(COOKIE, adminToken(), COOKIE_OPTS)
+    return res
   }
 
-  const a = crypto.createHash('sha256').update(submitted.trim()).digest()
-  const b = crypto.createHash('sha256').update(passcode).digest()
-  const ok = crypto.timingSafeEqual(a, b)
-
-  if (!ok) {
-    return NextResponse.json({ ok: false, reason: 'wrong_passcode' }, { status: 401 })
+  // ── Staff username + password ─────────────────────────────────────────────
+  const username = String(body.username ?? '').trim().toLowerCase()
+  const password = String(body.password ?? '')
+  if (!username || !password || !supabaseConfigured) {
+    return NextResponse.json({ ok: false, reason: 'wrong_login' }, { status: 401 })
   }
 
-  // Mint the opaque cookie: nonce + HMAC(nonce, passcode).
-  const nonce = crypto.randomUUID()
-  const sig = crypto.createHmac('sha256', passcode).update(nonce).digest('hex')
-  const token = `${nonce}.${sig}`
+  const { data: user } = await supabase
+    .from('app_users')
+    .select('id, password_hash, status, session_version, failed_logins, locked_until')
+    .eq('username', username)
+    .maybeSingle()
 
+  if (!user) {
+    // Same answer and similar time as a wrong password, so usernames can't be probed.
+    verifyPassword(password, 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+    return NextResponse.json({ ok: false, reason: 'wrong_login' }, { status: 401 })
+  }
+  if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
+    return NextResponse.json({ ok: false, reason: 'locked' }, { status: 429 })
+  }
+  if (!verifyPassword(password, user.password_hash)) {
+    const fails = (user.failed_logins ?? 0) + 1
+    await supabase.from('app_users').update({
+      failed_logins: fails >= MAX_FAILS ? 0 : fails,
+      locked_until: fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null,
+    }).eq('id', user.id)
+    return NextResponse.json({ ok: false, reason: fails >= MAX_FAILS ? 'locked' : 'wrong_login' }, { status: 401 })
+  }
+  // Right password — but is the account allowed in yet?
+  if (user.status === 'pending') return NextResponse.json({ ok: false, reason: 'pending' }, { status: 403 })
+  if (user.status !== 'active') return NextResponse.json({ ok: false, reason: 'disabled' }, { status: 403 })
+
+  await supabase.from('app_users')
+    .update({ failed_logins: 0, locked_until: null, last_login_at: new Date().toISOString() })
+    .eq('id', user.id)
   const res = NextResponse.json({ ok: true })
-  res.cookies.set('cfo_session', token, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 60 * 60 * 24 * 30, // 30 days
-  })
+  res.cookies.set(COOKIE, staffToken(user.id, user.session_version), COOKIE_OPTS)
   return res
 }

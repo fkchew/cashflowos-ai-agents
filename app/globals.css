@@ -285,3 +285,44 @@ code {
 
 /* ---- Two-row dashboard: money row lives in .grid; funnel above it ---- */
 .rowlabel { font-size: 13px; color: var(--ink-soft); font-weight: 600; margin: 0 0 10px; }
+
+/* ---- Staff accounts, forms, Admin tab ---- */
+.login-links { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; font-size: 13px; }
+.linkbtn { background: none; border: none; padding: 0; color: var(--clay); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+.fl { display: block; font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-top: 12px; }
+.fl .login-input, .fl select, .fl textarea { display: block; width: 100%; margin-top: 5px; font-weight: 400; box-sizing: border-box; }
+.fl textarea { font-family: inherit; resize: vertical; }
+.login-ok { color: #2F6B3A; background: #EAF4EC; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 10px 0 0; }
+.notice { background: var(--clay-tint); color: var(--ink); border-radius: 10px; padding: 10px 14px; font-size: 14px; margin: 0 0 14px; }
+.notice.ok { background: #EAF4EC; color: #2F6B3A; }
+.card-pad { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-13); padding: 18px; margin-bottom: 14px; max-width: 620px; }
+.rec-form { max-width: 560px; }
+.rec-archive { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.btn.ghost.danger { background: var(--paper-2); color: var(--rust); border-color: var(--rust); }
+.btn.ghost.danger:hover:not(:disabled) { background: #F6E5DF; }
+.tab-actions { display: flex; justify-content: flex-end; margin: -6px 0 12px; }
+.editlink { font-size: 13px; color: var(--clay); font-weight: 600; text-decoration: none; }
+.editlink:hover { text-decoration: underline; }
+.kc .editlink { display: inline-block; margin-top: 6px; }
+a.btn { display: inline-block; text-decoration: none; }
+.whoami { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.who-name { margin: 0 0 6px; font-weight: 600; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.who-links { display: flex; gap: 12px; align-items: center; }
+.who-links a { color: var(--clay); font-size: 13px; }
+.who-links form { margin: 0; }
+.permgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 4px 0 12px; }
+.permcell { font-size: 12px; font-weight: 600; color: var(--ink-soft); }
+.permcell select { display: block; width: 100%; margin-top: 3px; padding: 6px 8px; font-size: 13px; box-sizing: border-box; }
+.permlist { margin: 0; padding-left: 18px; line-height: 2; }
+.af { margin: 8px 0 0; }
+.af.inline { display: inline-block; margin: 0; }
+.af-ok { color: #2F6B3A; font-size: 13px; margin: 8px 0 0; }
+.secretbox { background: var(--paper-2); border: 1px dashed var(--clay); border-radius: 10px; padding: 10px 12px; margin: 10px 0 0; }
+.secretbox code { font-size: 17px; font-weight: 700; letter-spacing: .5px; margin-right: 12px; }
+.formrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 12px; }
+.userrow summary { cursor: pointer; list-style: none; display: block; }
+.userrow summary::-webkit-details-marker { display: none; }
+.userrow summary .ac-role { display: block; margin-top: 4px; }
+.admin-jump { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 18px; font-size: 13px; }
+.admin-jump a { color: var(--clay); font-weight: 600; }
+.admin .rowlabel, [id].rowlabel { margin-top: 26px; scroll-margin-top: 16px; }

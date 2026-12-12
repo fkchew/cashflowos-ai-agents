@@ -30,9 +30,12 @@ export async function getRecords(): Promise<Rec[]> {
   // or unreachable URL otherwise hangs ~7s per request before failing. The
   // ConnStatus banner tells the user to add their keys. (Found in the live run.)
   if (!supabaseConfigured) return []
+  // Archived rows are hidden everywhere (tabs, bot, morning brief); the admin can
+  // restore them from the Admin tab.
   const { data, error } = await supabase
     .from('records')
     .select('*')
+    .is('archived_at', null)
     .order('created_at', { ascending: false })
   if (error) console.warn('[CFO] could not read records:', error.message)
   // Default meta to {} so a row added before the meta column existed never crashes a tab.

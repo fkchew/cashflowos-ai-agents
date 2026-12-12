@@ -2,6 +2,9 @@
 // It reads the ONE `records` table, filtered to category='cash_in'. Copy this file's
 // shape when you add your own money tab.
 import { getRecords, rm, m, todayISO } from '@/lib/records'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
+import TabActions, { EditLink } from '@/app/_components/TabActions'
 import Empty from '@/app/_components/Empty'
 import Stat from '@/app/_components/Stat'
 
@@ -11,7 +14,10 @@ export const dynamic = 'force-dynamic'
 // these. Anything else (paid/received) is money that already landed.
 const WAITING = ['waiting', 'unpaid', 'overdue', 'pending']
 
-export default async function CashIn() {
+export default async function CashIn({ searchParams }: { searchParams: Promise<{ saved?: string; archived?: string }> }) {
+  const session = await requirePage('cash_in')
+  const canEdit = can(session.access, 'cash_in', 'edit')
+  const flags = await searchParams
   const all = await getRecords()
   const rows = all.filter(r => r.category === 'cash_in')
 
@@ -31,6 +37,7 @@ export default async function CashIn() {
     <>
       <h1 className="ph">Cash In 💰</h1>
       <p className="cap">Money coming in — paid vs waiting.</p>
+      <TabActions cat="cash_in" noun="money-in" canEdit={canEdit} flags={flags} />
 
       <div className="grid">
         <Stat label="Paid" value={rm(paid)} />
@@ -51,6 +58,7 @@ export default async function CashIn() {
               <th>Status</th>
               <th>Due</th>
               <th>Amount</th>
+              {canEdit ? <th aria-label="Edit"></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -68,6 +76,7 @@ export default async function CashIn() {
                   </td>
                   <td data-label="Due">{r.due_date || '—'}</td>
                   <td data-label="Amount">{rm(r.amount)}</td>
+                  {canEdit ? <td data-label=""><EditLink id={r.id} /></td> : null}
                 </tr>
               )
             })}

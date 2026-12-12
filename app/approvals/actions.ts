@@ -13,13 +13,19 @@ import { revalidatePath } from 'next/cache'
 import { claim, executeClaimed, summarizeResult } from '@/lib/actions'
 import { editMessageReplyMarkup, sendMessage } from '@/lib/telegram'
 import { logRun } from '@/lib/runs'
+import { sessionFor } from '@/lib/auth'
 
 // In-app decisions are made by the owner. Stamp their chat id if we know it.
 const approverId = () => (process.env.OWNER_CHAT_ID ? Number(process.env.OWNER_CHAT_ID) : null)
 // Strip the HTML tags summarizeResult() uses for Telegram, for a plain in-app toast.
 const plain = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
 
+// Only the owner (admin) may decide. Checked here on the server, not just by
+// hiding the buttons, so a staff member can't call these actions directly.
+const OWNER_ONLY = { ok: false, message: 'Only the owner can approve or reject.' }
+
 export async function approveAction(id: number): Promise<{ ok: boolean; message: string }> {
+  if (!(await sessionFor('admin'))) return OWNER_ONLY
   const claimed = await claim(id, approverId(), 'executing')
   if (!claimed) {
     revalidatePath('/approvals')
@@ -45,6 +51,7 @@ export async function approveAction(id: number): Promise<{ ok: boolean; message:
 }
 
 export async function rejectAction(id: number): Promise<{ ok: boolean; message: string }> {
+  if (!(await sessionFor('admin'))) return OWNER_ONLY
   const claimed = await claim(id, approverId(), 'rejected')
   if (!claimed) {
     revalidatePath('/approvals')

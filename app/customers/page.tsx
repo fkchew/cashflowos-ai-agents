@@ -1,4 +1,7 @@
 import { getRecords, m, rm, type Rec } from '@/lib/records'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
+import TabActions, { EditLink } from '@/app/_components/TabActions'
 import Empty from '@/app/_components/Empty'
 
 export const dynamic = 'force-dynamic'
@@ -14,7 +17,10 @@ function owes(r: Rec): number {
   return Number(o ?? r.amount ?? 0)
 }
 
-export default async function Customers() {
+export default async function Customers({ searchParams }: { searchParams: Promise<{ saved?: string; archived?: string }> }) {
+  const session = await requirePage('customers')
+  const canEdit = can(session.access, 'customers', 'edit')
+  const flags = await searchParams
   const rows = await getRecords()
   const customers = rows.filter(r => r.category === 'customer')
 
@@ -25,6 +31,7 @@ export default async function Customers() {
     <>
       <h1 className="ph">Customers 🤝</h1>
       <p className="cap">Who's bought — what they owe, last touch, next action.</p>
+      <TabActions cat="customer" noun="customer" canEdit={canEdit} flags={flags} />
 
       {customers.length === 0 ? (
         <Empty label="customers" />
@@ -36,6 +43,7 @@ export default async function Customers() {
               <th>Owes</th>
               <th>Last touch</th>
               <th>Next action</th>
+              {canEdit ? <th aria-label="Edit"></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -53,6 +61,7 @@ export default async function Customers() {
                   </td>
                   <td data-label="Last touch">{m(r, 'last_touch')}</td>
                   <td data-label="Next action">{m(r, 'next')}</td>
+                  {canEdit ? <td data-label=""><EditLink id={r.id} /></td> : null}
                 </tr>
               )
             })}

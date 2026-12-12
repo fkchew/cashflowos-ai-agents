@@ -1,4 +1,7 @@
 import { getRecords, m, rm, type Rec } from '@/lib/records'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
+import TabActions, { EditLink } from '@/app/_components/TabActions'
 import Empty from '@/app/_components/Empty'
 
 export const dynamic = 'force-dynamic'
@@ -28,7 +31,10 @@ function nextFollowUp(r: Rec): string {
   return action === '—' ? (r.due_date ? `Follow up by ${r.due_date}` : 'No next step set') : `${action}${when}`
 }
 
-export default async function Leads() {
+export default async function Leads({ searchParams }: { searchParams: Promise<{ saved?: string; archived?: string }> }) {
+  const session = await requirePage('leads')
+  const canEdit = can(session.access, 'leads', 'edit')
+  const flags = await searchParams
   const rows = await getRecords()
   const leads = rows.filter(r => r.category === 'lead')
 
@@ -36,6 +42,7 @@ export default async function Leads() {
     <>
       <h1 className="ph">Leads 🎯</h1>
       <p className="cap">Your funnel: new → appointment → closed → nurture.</p>
+      <TabActions cat="lead" noun="lead" canEdit={canEdit} flags={flags} />
 
       {leads.length === 0 ? (
         <Empty label="leads" />
@@ -56,6 +63,7 @@ export default async function Leads() {
                       <p className="t">{r.title}</p>
                       <p className="s">Potential: {rm(potential(r))}</p>
                       <p className="s">Next: {nextFollowUp(r)}</p>
+                      {canEdit ? <EditLink id={r.id} /> : null}
                     </div>
                   ))
                 )}

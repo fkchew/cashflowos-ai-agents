@@ -2,6 +2,9 @@
 // filters to category==='content', and shows your marketing calendar. Copy this
 // file's shape (see docs/add-a-tab-prompt.md) when you add your own tab.
 import { getRecords, m } from '@/lib/records'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
+import TabActions, { EditLink } from '@/app/_components/TabActions'
 import Empty from '@/app/_components/Empty'
 import Stat from '@/app/_components/Stat'
 
@@ -10,7 +13,10 @@ export const dynamic = 'force-dynamic'
 // The marketing calendar. category==='content'. Posts, reels, carousels AND ads
 // all live here — the kind is in `meta.format`, the channel in `meta.platform`.
 // A content item moves draft → scheduled → posted (its `status`).
-export default async function Content() {
+export default async function Content({ searchParams }: { searchParams: Promise<{ saved?: string; archived?: string }> }) {
+  const session = await requirePage('content')
+  const canEdit = can(session.access, 'content', 'edit')
+  const flags = await searchParams
   const all = await getRecords()
   const rows = all
     .filter(r => r.category === 'content')
@@ -23,6 +29,7 @@ export default async function Content() {
     <>
       <h1 className="ph">Content 📣</h1>
       <p className="cap">Your marketing calendar — posts, reels, carousels & ads.</p>
+      <TabActions cat="content" noun="content" canEdit={canEdit} flags={flags} />
 
       <div className="grid">
         <Stat label="Drafts" value={count('draft')} />
@@ -42,6 +49,7 @@ export default async function Content() {
               <th>Status</th>
               <th>Date</th>
               <th>Views</th>
+              {canEdit ? <th aria-label="Edit"></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -59,6 +67,7 @@ export default async function Content() {
                   <td data-label="Views">
                     {r.meta?.views != null ? Number(r.meta.views).toLocaleString('en-MY') : '—'}
                   </td>
+                  {canEdit ? <td data-label=""><EditLink id={r.id} /></td> : null}
                 </tr>
               )
             })}

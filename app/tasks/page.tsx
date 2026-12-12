@@ -2,6 +2,9 @@
 // filters to category==='task', and lists your ops to-dos with overdue ones
 // flagged red. Copy this file's shape (see docs/add-a-tab-prompt.md) for new tabs.
 import { getRecords, todayISO } from '@/lib/records'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
+import TabActions, { EditLink } from '@/app/_components/TabActions'
 import Empty from '@/app/_components/Empty'
 import Stat from '@/app/_components/Stat'
 
@@ -9,7 +12,10 @@ export const dynamic = 'force-dynamic'
 
 // Your ops to-dos. category==='task'. Anything past its due_date and not done is
 // flagged as overdue (red). Sorted soonest-due first; undated tasks sink last.
-export default async function Tasks() {
+export default async function Tasks({ searchParams }: { searchParams: Promise<{ saved?: string; archived?: string }> }) {
+  const session = await requirePage('tasks')
+  const canEdit = can(session.access, 'tasks', 'edit')
+  const flags = await searchParams
   const today = todayISO()
   const all = await getRecords()
   const rows = all
@@ -27,6 +33,7 @@ export default async function Tasks() {
     <>
       <h1 className="ph">Tasks ✅</h1>
       <p className="cap">Your ops to-dos, with overdue ones flagged.</p>
+      <TabActions cat="task" noun="task" canEdit={canEdit} flags={flags} />
 
       <div className="grid">
         <Stat label="Open" value={open} />
@@ -43,6 +50,7 @@ export default async function Tasks() {
               <th>Task</th>
               <th>Due</th>
               <th>Status</th>
+              {canEdit ? <th aria-label="Edit"></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -60,6 +68,7 @@ export default async function Tasks() {
                       {od ? 'overdue' : r.status || '—'}
                     </span>
                   </td>
+                  {canEdit ? <td data-label=""><EditLink id={r.id} /></td> : null}
                 </tr>
               )
             })}

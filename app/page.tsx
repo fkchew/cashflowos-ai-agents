@@ -2,6 +2,8 @@ import { getRecords, getFunnel, rm } from '@/lib/records'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 import FunnelBar from '@/app/_components/FunnelBar'
 import Stat from '@/app/_components/Stat'
+import { requirePage } from '@/lib/auth'
+import { can } from '@/lib/perms'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,8 +19,19 @@ async function proposedCount(): Promise<number> {
   return count ?? 0
 }
 
-export default async function Dashboard() {
-  const [rows, waiting] = await Promise.all([getRecords(), proposedCount()])
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
+  // Everyone signed in reaches the Dashboard, but each part only shows if this
+  // person may see the tab it comes from (the owner sees everything).
+  const session = await requirePage()
+  const { denied } = await searchParams
+  const a = session.access
+  const show = {
+    funnel: can(a, 'leads'),
+    cashIn: can(a, 'cash_in'),
+    cashOut: can(a, 'cash_out'),
+    yes: can(a, 'approvals'),
+  }
+  const [rows, waiting] = await Promise.all([getRecords(), show.yes ? proposedCount() : Promise.resolve(0)])
   const funnel = getFunnel(rows)
 
   // ── The Money row ───────────────────────────────────────────────
@@ -36,20 +49,31 @@ export default async function Dashboard() {
   return (
     <>
       <h1 className="ph">Dashboard</h1>
-      <p className="cap">The river, the money, and what needs your YES.</p>
+      <p className="cap">
+        {session.kind === 'admin' ? 'The river, the money, and what needs your YES.' : `Welcome, ${session.name}.`}
+      </p>
+      {denied ? <p className="notice">You don&apos;t have access to that page. Ask the owner if you need it.</p> : null}
 
       {/* Row 1 — the funnel (whole-business river) */}
-      <FunnelBar funnel={funnel} />
+      {show.funnel ? <FunnelBar funnel={funnel} /> : null}
 
       {/* Row 2 — the money + the 🙋 count */}
-      <p className="rowlabel">The Money</p>
-      <div className="grid">
-        <Stat label="Cash In" value={rm(cashIn)} />
-        <Stat label="Cash Out" value={rm(cashOut)} />
-        <Stat label="Net" value={rm(net)} />
-        <Stat label="Who Owes Me" value={rm(owed)} />
-        <Stat label="🙋 Needs your YES" value={waiting} yes={waiting > 0} href="/approvals" />
-      </div>
+      {show.cashIn || show.cashOut || show.yes ? (
+        <>
+          <p className="rowlabel">{show.cashIn || show.cashOut ? 'The Money' : 'Waiting'}</p>
+          <div className="grid">
+            {show.cashIn ? <Stat label="Cash In" value={rm(cashIn)} /> : null}
+            {show.cashOut ? <Stat label="Cash Out" value={rm(cashOut)} /> : null}
+            {show.cashIn && show.cashOut ? <Stat label="Net" value={rm(net)} /> : null}
+            {show.cashIn ? <Stat label="Who Owes Me" value={rm(owed)} /> : null}
+            {show.yes ? <Stat label="🙋 Needs your YES" value={waiting} yes={waiting > 0} href="/approvals" /> : null}
+          </div>
+        </>
+      ) : null}
+
+      {!show.funnel && !show.cashIn && !show.cashOut && !show.yes ? (
+        <div className="empty">Use the menu to open the sections you have access to.</div>
+      ) : null}
     </>
   )
 }

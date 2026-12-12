@@ -1,3 +1,4 @@
+import { requirePage } from '@/lib/auth'
 import { AGENTS } from '@/agents/registry'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 
@@ -38,6 +39,7 @@ function outcomeClass(outcome: string | null): string {
 }
 
 export default async function Employees() {
+  await requirePage('employees')
   const lastRuns = await getLastRuns()
 
   return (

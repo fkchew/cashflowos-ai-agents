@@ -36,11 +36,21 @@ export const TABS = NAV_GROUPS.flatMap(g => g.tabs)
 // `pendingCount` is an optional seam: pass it (from a server component that
 // already knows the number) to show the clay 🙋 badge on Approvals. We never
 // fetch here — a client nav must stay free of its own server round-trips.
-export default function Nav({ pendingCount }: { pendingCount?: number }) {
+// `visible` = the hrefs this person may open (from the server session). Groups with
+// no visible tabs are hidden. `adminBadge` = pending account requests (admin only).
+export default function Nav({ pendingCount, visible, isAdmin, adminBadge }: {
+  pendingCount?: number; visible: string[]; isAdmin?: boolean; adminBadge?: number
+}) {
   const path = usePathname()
+  const groups = [
+    ...NAV_GROUPS,
+    ...(isAdmin ? [{ label: 'Owner', tabs: [{ href: '/admin', label: 'Admin' }] }] : []),
+  ]
+    .map(g => ({ ...g, tabs: g.tabs.filter(t => t.href === '/admin' || visible.includes(t.href)) }))
+    .filter(g => g.tabs.length)
   return (
     <nav className="nav">
-      {NAV_GROUPS.map(group => (
+      {groups.map(group => (
         <div className="nav-group" key={group.label}>
           <p className="nav-label">{group.label}</p>
           {group.tabs.map(t => (
@@ -48,6 +58,9 @@ export default function Nav({ pendingCount }: { pendingCount?: number }) {
               <span>{t.label}</span>
               {t.href === '/approvals' && pendingCount ? (
                 <span className="nav-badge" aria-label={`${pendingCount} pending`}>{pendingCount}</span>
+              ) : null}
+              {t.href === '/admin' && adminBadge ? (
+                <span className="nav-badge" aria-label={`${adminBadge} account requests`}>{adminBadge}</span>
               ) : null}
             </Link>
           ))}

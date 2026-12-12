@@ -1,3 +1,4 @@
+import { requirePage } from '@/lib/auth'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 import Empty from '@/app/_components/Empty'
 
@@ -76,6 +77,7 @@ async function getVaultCards(): Promise<{ cards: VaultCard[]; error: string | nu
 }
 
 export default async function Vault() {
+  await requirePage('vault')
   const { cards, error } = await getVaultCards()
 
   return (
