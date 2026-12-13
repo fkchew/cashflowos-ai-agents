@@ -466,7 +466,7 @@ async function contentApprove(payload: any): Promise<any> {
       status: 'scheduled',
       due_date: payload?.date || null,
       notes: `Approved ${new Date().toISOString().slice(0, 10)} — post it yourself on XHS / Facebook / Instagram`,
-      meta: { ...(payload?.prev_meta || {}), captions: c, stage: 'approved', approved_at: new Date().toISOString() },
+      meta: { ...(cur?.meta || payload?.prev_meta || {}), captions: c, stage: 'approved', approved_at: new Date().toISOString() },
     })
     .eq('id', id)
     .eq('status', 'draft')
