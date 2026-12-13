@@ -50,7 +50,7 @@ export const FORMS: Record<string, FormSpec> = {
       { key: 'title', label: 'Title', type: 'text', store: 'col', required: true },
       { key: 'format', label: 'Format', type: 'select', store: 'meta', options: ['post', 'reel', 'video', 'story', 'article', 'other'] },
       { key: 'platform', label: 'Platform', type: 'select', store: 'meta', options: ['Instagram', 'Facebook', 'TikTok', 'YouTube', 'Xiaohongshu', 'Website', 'Other'] },
-      { key: 'status', label: 'Status', type: 'select', store: 'col', options: ['draft', 'scheduled', 'posted'] },
+      { key: 'status', label: 'Status', type: 'select', store: 'col', options: ['draft', 'scheduled', 'posted', 'skipped'] },
       { key: 'due_date', label: 'Date', type: 'date', store: 'col' },
       { key: 'views', label: 'Views', type: 'number', store: 'meta' },
       { key: 'notes', label: 'Notes', type: 'textarea', store: 'col' },

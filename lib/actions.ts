@@ -172,6 +172,16 @@ export function summarizeResult(result: any): string {
   if (result.kind === 'record_updated') {
     return `✅ Updated ${result.title} → ${result.status}${result.record_id ? ` (#${result.record_id})` : ''}`
   }
+  // The Content agent.
+  if (result.kind === 'content_draft') {
+    return `📝 Draft post saved: ${result.title} (#${result.record_id})`
+  }
+  if (result.kind === 'content_scheduled') {
+    return `✅ "${result.title}" approved — scheduled for ${result.date || 'today'}. Copy-ready text sent above; <b>you</b> post it. I never post.`
+  }
+  if (result.kind === 'content_plan') {
+    return `📅 ${result.count} post ideas for the week of ${result.monday} saved to your Content tab.`
+  }
   return 'Done ✅'
 }
 

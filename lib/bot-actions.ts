@@ -5,6 +5,8 @@ import { rm } from './records'
 import { runAutopilot, proposeAndNotify } from './actions'
 import { buildQuote, quotePreview, matchQuotes, renderQuotePdf, rm2, type QuoteData } from './quotes'
 import { sendDocument } from './telegram'
+import { matchPosts } from './content-agent'
+import { createPostAndAsk } from './content-flow'
 
 // 🔒 Don't edit — this keeps your robot safe.
 // The Jarvis bot's WRITE hands (V2). Where lib/bot-tools.ts only READS, these
@@ -182,9 +184,82 @@ export const BOT_ACTION_TOOLS = [
       required: ['quote'],
     },
   },
+  // ---- The Content agent ----
+  {
+    name: 'draft_post',
+    description:
+      'Write a social post (Xiaohongshu in Chinese; Facebook + Instagram in Chinese + Bahasa Melayu) from ' +
+      'the owner\'s idea, new stock or promo news, or one of this week\'s plan ideas ("write post 3", ' +
+      '"write Wednesday\'s post"). Saves a draft (🟢) and sends the full text + an Approve/Reject card (🟡). ' +
+      'Takes ~30s and replies on its own. Posts NEVER mention prices or promo amounts.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        idea: { type: 'string', description: 'What the post is about, in the owner\'s words (product, angle, news).' },
+        plan_post: { type: 'string', description: 'Optional: which plan idea to write — its number in this week\'s list (e.g. "3"), weekday, date (YYYY-MM-DD) or topic.' },
+        date: { type: 'string', description: 'Optional YYYY-MM-DD the owner wants to post it.' },
+        in_stock: { type: 'boolean', description: 'true ONLY if the owner explicitly said the item is in stock.' },
+      },
+    },
+  },
+  {
+    name: 'rewrite_post',
+    description: 'Rewrite a DRAFT post the way the owner asks ("make it shorter", "more casual", "focus on the oak"). 🟢 then a fresh Approve card.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        post: { type: 'string', description: 'Which post: title words, date, or #id. Omit for the most recent draft.' },
+        instruction: { type: 'string', description: 'What to change.' },
+      },
+      required: ['instruction'],
+    },
+  },
+  {
+    name: 'mark_post_posted',
+    description: 'The owner posted it themselves → mark the post "posted" in the Content tab (🟢, /undo).',
+    input_schema: { type: 'object' as const, properties: { post: { type: 'string', description: 'Title words, date or #id.' } }, required: ['post'] },
+  },
+  {
+    name: 'reschedule_post',
+    description: 'Move a planned post to another date, or skip it. Changes the plan → asks first (🟡 Approve).',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        post: { type: 'string', description: 'Title words, date or #id.' },
+        date: { type: 'string', description: 'New YYYY-MM-DD (omit when skipping).' },
+        skip: { type: 'boolean', description: 'true to skip this post.' },
+      },
+      required: ['post'],
+    },
+  },
+  {
+    name: 'plan_week',
+    description: 'Make this week\'s 7-post content plan NOW (normally automatic every Monday). 🟢 Saves ideas to the Content tab and sends the list.',
+    input_schema: { type: 'object' as const, properties: {} },
+  },
 ]
 
 export const ACTION_TOOL_NAMES = new Set(BOT_ACTION_TOOLS.map(t => t.name))
+
+// This week's plan ideas, in plan order (for "write post 3").
+function weekIdeas(rows: Rec[]): Rec[] {
+  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
+  const weeks = rows.filter(r => r.category === 'content' && r.meta?.stage === 'idea' && r.meta?.week_of).map(r => r.meta.week_of as string)
+  const latest = weeks.filter(w => w <= today).sort().pop() || weeks.sort().pop()
+  return rows
+    .filter(r => r.category === 'content' && r.meta?.week_of === latest)
+    .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
+}
+
+function findPost(rows: Rec[], q: string, statuses?: string[]): Rec[] {
+  const s = String(q || '').trim()
+  const idm = s.match(/#?(\d{2,})$/)
+  if (idm) {
+    const r = rows.find(x => x.category === 'content' && x.id === Number(idm[1]))
+    if (r) return [r]
+  }
+  return matchPosts(rows, s, statuses)
+}
 
 export type BotActionCtx = { chatId: number; thresholdRM: number; rows: Rec[] }
 
@@ -428,6 +503,74 @@ export async function runBotAction(name: string, input: any, ctx: BotActionCtx):
       const qd = m[0].meta as QuoteData
       const ok = await sendDocument(chatId, await renderQuotePdf(qd), `${qd.quote_no} ${qd.customer}.pdf`.replace(/[\\/:*?"<>|]/g, ''), `📄 <b>${qd.quote_no}</b> · ${qd.customer} · ${rm2(qd.total)}`)
       return JSON.stringify(ok ? { status: 'sent_to_owner', quote_no: qd.quote_no } : { status: 'error', message: 'Could not send the PDF — try again.' })
+    }
+
+    // ---- 📣 Content agent ----
+    if (name === 'draft_post') {
+      let existing: Rec | undefined
+      const plan = String(input?.plan_post || '').trim()
+      if (plan) {
+        const week = weekIdeas(rows)
+        const n = Number(plan)
+        const dayIdx = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].findIndex(d => plan.toLowerCase().startsWith(d))
+        existing =
+          (Number.isInteger(n) && n >= 1 && n <= week.length ? week[n - 1] : undefined) ||
+          (dayIdx >= 0 ? week.find(r => r.due_date && new Date(r.due_date + 'T00:00:00Z').getUTCDay() === dayIdx) : undefined) ||
+          week.find(r => r.due_date === plan) ||
+          matchPosts(week, plan)[0]
+        if (!existing) return JSON.stringify({ status: 'not_found', message: `No plan idea matching "${plan}" this week.`, plan: week.map((r, i) => `${i + 1}. ${r.due_date} ${r.title}`) })
+        if (existing.status !== 'draft') return JSON.stringify({ status: 'not_draft', message: `"${existing.title}" is already ${existing.status}.` })
+      }
+      const res = await createPostAndAsk({ chatId, idea: String(input?.idea || ''), rows, date: input?.date, existing, stockOk: input?.in_stock === true })
+      if (!res.ok) return JSON.stringify({ status: 'error', message: res.error })
+      return JSON.stringify({
+        status: 'proposed', zone: 'yellow', record_id: res.record_id, title: res.title, warnings: res.flags,
+        tell_user: 'The full XHS / Facebook / Instagram text and an Approve card are ABOVE already — do NOT repeat the captions. One short line: review and tap ✅, or tell me what to change.',
+      })
+    }
+
+    if (name === 'rewrite_post') {
+      const drafts = rows.filter(r => r.category === 'content' && r.status === 'draft' && r.meta?.captions)
+      const m = input?.post ? findPost(drafts, String(input.post)) : drafts.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 1)
+      if (!m.length) return JSON.stringify({ status: 'not_found', message: 'No draft post with captions matches that.' })
+      if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which post?', candidates: m.slice(0, 5).map(r => `#${r.id} ${r.due_date} ${r.title}`) })
+      const res = await createPostAndAsk({ chatId, idea: '', rows, existing: m[0], instruction: String(input?.instruction || '') })
+      if (!res.ok) return JSON.stringify({ status: 'error', message: res.error })
+      return JSON.stringify({ status: 'proposed', zone: 'yellow', record_id: res.record_id, warnings: res.flags, tell_user: 'Rewritten text + a NEW Approve card are above (older cards for this post no longer work). One short line only.' })
+    }
+
+    if (name === 'mark_post_posted') {
+      const m = findPost(rows, String(input?.post || ''), ['scheduled', 'draft'])
+      if (!m.length) return JSON.stringify({ status: 'not_found', message: `No scheduled post matching "${input?.post}".` })
+      if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which post?', candidates: m.slice(0, 5).map(r => `#${r.id} ${r.due_date} ${r.title}`) })
+      const done = await runAutopilot('content-posted', { record_id: m[0].id, idempotencyKey: `content-posted:${m[0].id}` })
+      if (!done) return JSON.stringify({ status: 'noop', message: 'Already marked posted.' })
+      return JSON.stringify({ status: 'done', zone: 'green', title: m[0].title, undo: `/undo-${done.row.id}` })
+    }
+
+    if (name === 'reschedule_post') {
+      const m = findPost(rows, String(input?.post || ''), ['draft', 'scheduled'])
+      if (!m.length) return JSON.stringify({ status: 'not_found', message: `No planned post matching "${input?.post}".` })
+      if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which post?', candidates: m.slice(0, 5).map(r => `#${r.id} ${r.due_date} ${r.title}`) })
+      const skip = input?.skip === true
+      const date = String(input?.date || '')
+      if (!skip && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return JSON.stringify({ status: 'need_info', message: 'Which date (YYYY-MM-DD)?' })
+      const p = m[0]
+      const row = await proposeAndNotify({
+        agentKey: 'content-reschedule',
+        idempotencyKey: `content-reschedule:${p.id}:${skip ? 'skip' : date}`,
+        payload: { record_id: p.id, date: skip ? undefined : date, skip },
+        chatId,
+        text: skip ? `📣 Skip the post <b>${p.title}</b> (${p.due_date})?` : `📣 Move <b>${p.title}</b> from ${p.due_date} to <b>${date}</b>?`,
+      })
+      return JSON.stringify(row ? { status: 'proposed', zone: 'yellow' } : { status: 'noop', message: 'Already asked — tap the card above.' })
+    }
+
+    if (name === 'plan_week') {
+      const myt = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
+      const done = await runAutopilot('content-plan', { monday: myt, chat_id: chatId, idempotencyKey: `content-plan:${myt}` })
+      if (!done) return JSON.stringify({ status: 'noop', message: 'This week\'s plan was already made today — it\'s in the Content tab.' })
+      return JSON.stringify({ status: 'done', zone: 'green', count: done.result.count, tell_user: 'The plan list is above — do NOT repeat it. One short line: send a photo captioned "post 1" or say "write post 3".' })
     }
 
     return JSON.stringify({ status: 'error', message: `unknown action "${name}"` })

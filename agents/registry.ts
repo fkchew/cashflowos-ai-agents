@@ -60,10 +60,11 @@ export const AGENTS: AgentMeta[] = [
     autonomyNote: '🟡 Daily: drafts a nudge for leads quiet > 3 days. You send it.',
   },
   {
-    key: 'content-approval',
-    label: 'Content Approval',
-    emoji: '📅',
-    autonomyNote: '🟡 On new draft: asks before anything is published.',
+    key: 'content',
+    label: 'Content Agent',
+    emoji: '📣',
+    autonomyNote:
+      '🟢 Drafts XHS (中文) + FB/IG (中文 + BM) posts from your photo/idea; Monday 7-post plan. 🟡 Every post waits for your ✅. Never posts, never mentions prices.',
   },
   {
     key: 'leave-claim',
@@ -118,6 +119,8 @@ import {
   QUOTE_FOLLOWUP_DAYS,
 } from '@/lib/quotes'
 import { jarvisName } from '@/jarvis/config'
+import { sendMessage } from '@/lib/telegram'
+import { type PostCaptions, captionsFull, writeWeeklyPlan, WEEKLY_POSTS } from '@/lib/content-agent'
 
 export type Executor = (payload: any) => Promise<any>
 
@@ -402,7 +405,147 @@ async function quoteFollowup(payload: any): Promise<any> {
   return result
 }
 
+// ---- The Content agent (agents/content/README.md) --------------------------
+//   content-draft      🟢 saves/updates a DRAFT post in the Content tab. Nothing leaves.
+//   content-approve    🟡 only after your ✅: marks it 'scheduled' and sends the
+//                      copy-ready captions to YOUR chat. You post — there is no
+//                      posting code anywhere.
+//   content-posted     🟢 you said you posted it → status 'posted'.
+//   content-reschedule 🟡 move a post to another date, or skip it.
+//   content-plan       🟢 Monday: 7 post ideas saved as drafts + sent to you.
+async function contentDraft(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured.')
+  const c = payload?.captions as PostCaptions
+  if (!c?.xhs) throw new Error('post payload is missing its captions')
+  const meta = {
+    platform: 'Xiaohongshu, Facebook, Instagram',
+    format: 'post',
+    stage: 'draft',
+    captions: c,
+    idea: payload?.idea || undefined,
+    flags: payload?.flags?.length ? payload.flags : undefined,
+    has_photo: !!payload?.has_photo || undefined,
+    source: 'content-agent',
+  }
+  let id: number
+  if (payload?.record_id) {
+    const { data, error } = await supabase
+      .from('records')
+      .update({ title: c.title, due_date: payload.date || null, meta: { ...(payload.prev_meta || {}), ...meta } })
+      .eq('id', Number(payload.record_id))
+      .eq('status', 'draft')
+      .select()
+    if (error) throw new Error(`could not update the draft post: ${error.message}`)
+    if (!data?.length) throw new Error('that post is no longer a draft')
+    id = data[0].id
+  } else {
+    const { data, error } = await supabase
+      .from('records')
+      .insert({ title: c.title, status: 'draft', amount: 0, category: 'content', due_date: payload?.date || null, notes: 'Drafted by the Content Agent — waiting for your ✅', meta })
+      .select()
+    if (error) throw new Error(`could not save the draft post: ${error.message}`)
+    id = data![0].id
+  }
+  const result = { kind: 'content_draft', record_id: id, title: c.title }
+  await logRun('content', 'ok', { step: 'draft', ...result })
+  return result
+}
+
+async function contentApprove(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured.')
+  const id = Number(payload?.record_id)
+  const c = payload?.captions as PostCaptions
+  // An older card for a post you've since rewritten must not schedule stale text.
+  const { data: cur } = await supabase.from('records').select('meta,status').eq('id', id).single()
+  if (cur && JSON.stringify(cur.meta?.captions) !== JSON.stringify(c)) {
+    throw new Error('this card is out of date — the post was rewritten. Use the newest card.')
+  }
+  const { data, error } = await supabase
+    .from('records')
+    .update({
+      status: 'scheduled',
+      due_date: payload?.date || null,
+      notes: `Approved ${new Date().toISOString().slice(0, 10)} — post it yourself on XHS / Facebook / Instagram`,
+      meta: { ...(payload?.prev_meta || {}), captions: c, stage: 'approved', approved_at: new Date().toISOString() },
+    })
+    .eq('id', id)
+    .eq('status', 'draft')
+    .select()
+  if (error) throw new Error(`could not schedule the post: ${error.message}`)
+  if (!data?.length) throw new Error('that post is no longer a draft — nothing changed')
+  // The copy-ready text goes to the OWNER only.
+  if (payload?.chat_id) {
+    await sendMessage(payload.chat_id, `📋 <b>Copy &amp; post</b> — "${c.title}" for ${payload.date || 'today'}. Long-press each message to copy:`)
+    for (const block of captionsFull(c)) await sendMessage(payload.chat_id, block)
+    await sendMessage(payload.chat_id, `When it's up, tell me "posted ${c.title}" and I'll mark it posted.`)
+  }
+  const result = { kind: 'content_scheduled', record_id: id, title: c.title, date: payload?.date || null }
+  await logRun('content', 'ok', { step: 'approved', ...result })
+  return result
+}
+
+async function contentPosted(payload: any): Promise<any> {
+  const id = Number(payload?.record_id)
+  const { data, error } = await supabase.from('records').update({ status: 'posted' }).eq('id', id).eq('category', 'content').select()
+  if (error) throw new Error(`could not mark it posted: ${error.message}`)
+  if (!data?.length) throw new Error(`no post #${id}`)
+  const result = { kind: 'record_updated', record_id: id, title: data[0].title, status: 'posted', category: 'content' }
+  await logRun('content', 'ok', { step: 'posted', record_id: id })
+  return result
+}
+
+async function contentReschedule(payload: any): Promise<any> {
+  const id = Number(payload?.record_id)
+  const patch: Record<string, any> = payload?.skip ? { status: 'skipped' } : { due_date: payload?.date }
+  const { data, error } = await supabase.from('records').update(patch).eq('id', id).eq('category', 'content').select()
+  if (error) throw new Error(`could not update the plan: ${error.message}`)
+  if (!data?.length) throw new Error(`no post #${id}`)
+  const result = { kind: 'record_updated', record_id: id, title: data[0].title, status: payload?.skip ? 'skipped' : `moved to ${payload?.date}`, category: 'content' }
+  await logRun('content', 'ok', { step: payload?.skip ? 'skipped' : 'moved', record_id: id })
+  return result
+}
+
+async function contentPlan(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured.')
+  const monday = String(payload?.monday || todayMYT())
+  const { data: rows } = await supabase.from('records').select('*').eq('category', 'content').order('created_at', { ascending: false }).limit(30)
+  const ideas = await writeWeeklyPlan(monday, (rows ?? []) as any)
+  const { error } = await supabase.from('records').insert(
+    ideas.map(i => ({
+      title: i.topic,
+      status: 'draft',
+      amount: 0,
+      category: 'content',
+      due_date: i.date,
+      notes: `Plan idea — ${i.angle}`,
+      meta: { platform: i.platforms, format: 'post', stage: 'idea', topic: i.topic, angle: i.angle, photo_to_take: i.photo, source: 'content-agent', week_of: monday },
+    })),
+  )
+  if (error) throw new Error(`could not save the plan: ${error.message}`)
+  const owner = payload?.chat_id || process.env.OWNER_CHAT_ID?.trim()
+  if (owner) {
+    const dayName = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-MY', { weekday: 'short', timeZone: 'UTC' })
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    await sendMessage(
+      owner,
+      `📅 <b>This week's ${ideas.length} posts</b> (saved as ideas in your Content tab):\n\n` +
+        ideas.map((i, n) => `<b>${n + 1}. ${dayName(i.date)} ${i.date.slice(5)}</b> · ${esc(i.topic)}\n   ${esc(i.angle)}\n   📷 ${esc(i.photo)}`).join('\n\n') +
+        `\n\nSend me the photo captioned <code>post 1</code> (or just say "write post 3") and I'll draft the captions.`,
+    )
+  }
+  const result = { kind: 'content_plan', monday, count: ideas.length }
+  await logRun('content', 'ok', { step: 'weekly-plan', ...result })
+  return result
+}
+
 export const EXECUTORS: Record<string, Executor> = {
+  // The Content agent — draft 🟢, approve 🟡 (captions to the owner only), posted 🟢,
+  // reschedule 🟡, Monday plan 🟢.
+  'content-draft': contentDraft,
+  'content-approve': contentApprove,
+  'content-posted': contentPosted,
+  'content-reschedule': contentReschedule,
+  'content-plan': contentPlan,
   // The Quotation agent — draft 🟢, finalise 🟡 (PDF to the owner only), accepted 🟢,
   // follow-up 🟡 draft-only.
   'quote-draft': quoteDraft,
@@ -532,4 +675,24 @@ const quoteFollowupCheck: ScheduledCheck = {
       }),
 }
 
-export const SCHEDULED: ScheduledCheck[] = [overdueInvoiceCheck, quoteFollowupCheck]
+// Marketing · Content Agent weekly plan: every MONDAY (Malaysia date — so it doesn't
+// matter which morning job calls this), 🟢 autopilot: write the week's post ideas,
+// save them as drafts and send you the list. Keyed by date → once per Monday.
+const contentPlanCheck: ScheduledCheck = {
+  key: 'content-plan',
+  label: 'Content Agent — weekly plan',
+  check: () => {
+    const myt = todayMYT()
+    if (new Date(myt + 'T00:00:00Z').getUTCDay() !== 1) return []
+    return [
+      {
+        idempotencyKey: `content-plan:${myt}`,
+        payload: { monday: myt, idempotencyKey: `content-plan:${myt}` },
+        text: `📅 This week's ${WEEKLY_POSTS} post ideas are in your Content tab (list sent above).`,
+        auto: true,
+      },
+    ]
+  },
+}
+
+export const SCHEDULED: ScheduledCheck[] = [overdueInvoiceCheck, quoteFollowupCheck, contentPlanCheck]

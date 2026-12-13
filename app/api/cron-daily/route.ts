@@ -20,7 +20,7 @@ import { SCHEDULED, type ProposalDraft } from '@/agents/registry'
 // ?preview guard on this executing path — soft guards are for read-only previews only.
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120 // the Monday content plan calls the writing AI
 
 // Who receives the brief: your team's numeric Telegram ids (comma-separated), or
 // OWNER_CHAT_ID as the solo fallback. None set = nobody (the brief just no-ops).
