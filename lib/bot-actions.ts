@@ -143,7 +143,8 @@ export const BOT_ACTION_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              name: { type: 'string', description: 'Item name / code / description.' },
+              model: { type: 'string', description: 'Model / product code if the enquiry or owner gives one (e.g. SU802). Put it here, NOT in name.' },
+              name: { type: 'string', description: 'Item description WITHOUT the model code (e.g. Bookshelf, oak, 5-tier).' },
               qty: { type: 'number', description: 'Quantity (default 1).' },
               unit_price: { type: 'number', description: 'Unit price in RM, exactly as the owner gave it.' },
             },

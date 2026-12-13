@@ -23,7 +23,7 @@ export const QUOTE_DEPOSIT_PCT = 50
 // 👉 Days with no reply before the follow-up draft is proposed.
 export const QUOTE_FOLLOWUP_DAYS = 3
 
-export type QuoteItem = { name: string; qty: number; unit_price: number }
+export type QuoteItem = { model?: string; name: string; qty: number; unit_price: number }
 
 export type QuoteData = {
   quote_no?: string
@@ -73,7 +73,8 @@ export function buildQuote(input: any): { ok: true; quote: QuoteData } | { ok: f
   const items: QuoteItem[] = []
   const missing: string[] = []
   for (const it of rawItems) {
-    const name = String(it?.name || '').trim()
+    const model = String(it?.model || '').trim()
+    const name = String(it?.name || '').trim() || model
     const qty = Number(it?.qty ?? 1)
     const price = Number(it?.unit_price)
     if (!name) continue
@@ -81,7 +82,7 @@ export function buildQuote(input: any): { ok: true; quote: QuoteData } | { ok: f
       missing.push(name)
       continue
     }
-    items.push({ name, qty: Number.isFinite(qty) && qty > 0 ? qty : 1, unit_price: r2(price) })
+    items.push({ ...(model ? { model } : {}), name, qty: Number.isFinite(qty) && qty > 0 ? qty : 1, unit_price: r2(price) })
   }
   if (missing.length) {
     return { ok: false, error: `I don't have a price for: ${missing.join(', ')}. What's the unit price? (I never guess prices.)` }
@@ -120,7 +121,7 @@ export function buildQuote(input: any): { ok: true; quote: QuoteData } | { ok: f
 // The preview the owner sees on the Approve/Reject card (Telegram HTML).
 export function quotePreview(q: QuoteData, quoteNoStr?: string): string {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const lines = q.items.map(i => `• ${esc(i.name)} × ${i.qty} @ ${rm2(i.unit_price)} = ${rm2(i.qty * i.unit_price)}`)
+  const lines = q.items.map(i => `• ${i.model ? `<b>${esc(i.model)}</b> ` : ""}${esc(i.name)} × ${i.qty} @ ${rm2(i.unit_price)} = ${rm2(i.qty * i.unit_price)}`)
   const deposit = r2((q.total * q.deposit_pct) / 100)
   return [
     `📄 <b>Quotation ${quoteNoStr || ''}</b> for <b>${esc(q.customer)}</b>${q.contact ? ` (${esc(q.contact)})` : ''}`,
@@ -170,7 +171,19 @@ function wrap(font: PDFFont, text: string, size: number, maxWidth: number): stri
   const words = text.split(/\s+/)
   const lines: string[] = []
   let cur = ''
-  for (const w of words) {
+  for (let w of words) {
+    // A single word wider than the column (e.g. a long model code): break it,
+    // preferring just after a dash.
+    while (font.widthOfTextAtSize(w, size) > maxWidth && w.length > 1) {
+      let cut = w.length - 1
+      while (cut > 1 && font.widthOfTextAtSize(w.slice(0, cut), size) > maxWidth) cut--
+      const dash = w.lastIndexOf('-', cut - 1)
+      if (dash > 0) cut = dash + 1
+      if (cur) lines.push(cur)
+      lines.push(w.slice(0, cut))
+      cur = ''
+      w = w.slice(cut)
+    }
     const next = cur ? cur + ' ' + w : w
     if (font.widthOfTextAtSize(next, size) <= maxWidth) cur = next
     else {
@@ -226,11 +239,13 @@ export async function renderQuotePdf(q: QuoteData): Promise<Uint8Array> {
   y = Math.min(y, cy) - 30
 
   // Table
-  const cols = { no: M, item: M + 28, qty: W - M - 210, unit: W - M - 100, amt: W - M }
+  const cols = { no: M, model: M + 28, item: M + 118, qty: W - M - 210, unit: W - M - 100, amt: W - M }
   const itemWidth = cols.qty - cols.item - 30
+  const modelWidth = cols.item - cols.model - 10
   const header = () => {
     page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 22, color: rgb(0.96, 0.93, 0.9) })
     text('#', cols.no + 4, y, 9, bold)
+    text('Model', cols.model, y, 9, bold)
     text('Item', cols.item, y, 9, bold)
     right('Qty', cols.qty + 20, y, 9, bold)
     right('Unit price', cols.unit + 10, y, 9, bold)
@@ -240,13 +255,15 @@ export async function renderQuotePdf(q: QuoteData): Promise<Uint8Array> {
   header()
   q.items.forEach((it, i) => {
     const lines = wrap(font, safe(font, it.name), 10, itemWidth)
-    const rowH = lines.length * 13 + 12
+    const mLines = wrap(bold, safe(bold, it.model || '-'), 10, modelWidth)
+    const rowH = Math.max(lines.length, mLines.length) * 13 + 12
     if (y - rowH < M + 170) {
       page = pdf.addPage([W, H])
       y = H - M
       header()
     }
     text(String(i + 1), cols.no + 4, y, 10)
+    mLines.forEach((ln, k) => text(ln, cols.model, y - k * 13, 10, it.model ? bold : font, it.model ? ink : muted))
     lines.forEach((ln, k) => text(ln, cols.item, y - k * 13, 10))
     right(String(it.qty), cols.qty + 20, y, 10)
     right(rm2(it.unit_price), cols.unit + 10, y, 10)
