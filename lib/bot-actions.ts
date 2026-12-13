@@ -3,6 +3,8 @@ import { randomUUID } from 'crypto'
 import type { Rec } from './records'
 import { rm } from './records'
 import { runAutopilot, proposeAndNotify } from './actions'
+import { buildQuote, quotePreview, matchQuotes, renderQuotePdf, rm2, type QuoteData } from './quotes'
+import { sendDocument } from './telegram'
 
 // 🔒 Don't edit — this keeps your robot safe.
 // The Jarvis bot's WRITE hands (V2). Where lib/bot-tools.ts only READS, these
@@ -116,6 +118,67 @@ export const BOT_ACTION_TOOLS = [
         },
       },
       required: ['lead', 'stage'],
+    },
+  },
+  // ---- The Quotation agent ----
+  {
+    name: 'draft_quote',
+    description:
+      'Prepare a QUOTATION for a customer from an enquiry the owner forwarded or pasted (WhatsApp ' +
+      'message or email/tender) plus the PRICES THE OWNER TYPED. Saves a draft (🟢) and sends the owner ' +
+      'an Approve/Reject card (🟡) — every quote must be approved; the PDF then goes to the OWNER only. ' +
+      'NEVER invent, estimate or look up a price or the delivery & installation fee: if the owner has not ' +
+      'given a unit price for every item AND the delivery & installation fee, do NOT call this — ask them ' +
+      'for the missing numbers first. Only include a discount if the owner explicitly asked for one. ' +
+      'To change an existing quote, call this again with the full corrected quote and replaces_quote.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        customer: { type: 'string', description: 'Customer or company name.' },
+        contact: { type: 'string', description: 'Optional phone / email from the enquiry.' },
+        source: { type: 'string', enum: ['whatsapp', 'email', 'walk-in', 'other'], description: 'Where the enquiry came from.' },
+        items: {
+          type: 'array',
+          description: 'Line items with the owner-given unit price in RM.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Item name / code / description.' },
+              qty: { type: 'number', description: 'Quantity (default 1).' },
+              unit_price: { type: 'number', description: 'Unit price in RM, exactly as the owner gave it.' },
+            },
+            required: ['name', 'unit_price'],
+          },
+        },
+        delivery_fee: { type: 'number', description: 'Delivery & installation fee in RM, as the owner gave it (0 if free).' },
+        discount_rm: { type: 'number', description: 'Optional discount in RM — ONLY if the owner asked.' },
+        discount_pct: { type: 'number', description: 'Optional discount % — ONLY if the owner asked.' },
+        note: { type: 'string', description: 'Optional extra line for the quote (e.g. colour, lead time).' },
+        replaces_quote: { type: 'string', description: 'Optional quote number (e.g. Q-0042) this one corrects.' },
+      },
+      required: ['customer', 'items', 'delivery_fee'],
+    },
+  },
+  {
+    name: 'mark_quote_accepted',
+    description:
+      'The customer ACCEPTED a quote: marks it accepted and adds a "schedule delivery" task (🟢, with ' +
+      '/undo). Give the quote number or customer name. Use for "Lim accepted the quote", "Q-0042 confirmed".',
+    input_schema: {
+      type: 'object' as const,
+      properties: { quote: { type: 'string', description: 'Quote number (Q-0042) or customer name.' } },
+      required: ['quote'],
+    },
+  },
+  {
+    name: 'resend_quote_pdf',
+    description:
+      'Send the owner (only the owner) the PDF of an already-approved quote again. Use for ' +
+      '"resend Q-0042", "send me the PDF for Lim\'s quote".',
+    input_schema: {
+      type: 'object' as const,
+      properties: { quote: { type: 'string', description: 'Quote number (Q-0042) or customer name.' } },
+      required: ['quote'],
     },
   },
 ]
@@ -278,6 +341,92 @@ export async function runBotAction(name: string, input: any, ctx: BotActionCtx):
           ? { status: 'proposed', zone: 'yellow', sent_buttons: true, record_id: lead.id, tell_user: `Proposed moving "${lead.meta?.customer || lead.title}" to ${stage} — buttons sent. Tell them to tap ✅.` }
           : { status: 'noop', message: 'Already proposed.' },
       )
+    }
+
+    // ---- 📄 draft_quote — 🟢 save the draft (+ new customer as a lead), 🟡 ask to finalise. ----
+    if (name === 'draft_quote') {
+      const built = buildQuote(input)
+      if (!built.ok) return JSON.stringify({ status: 'need_info', message: built.error, tell_user: 'Ask the owner for exactly this, then call draft_quote again.' })
+      const q = built.quote
+
+      // A correction? Resolve the quote it replaces (must exist, must not be accepted).
+      let replaces: Rec | null = null
+      if (input?.replaces_quote) {
+        const m = matchQuotes(rows, String(input.replaces_quote), ['draft', 'quoted'])
+        if (m.length === 1) replaces = m[0]
+        else if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which quote does this replace?', candidates: m.slice(0, 5).map(r => ({ quote: r.meta?.quote_no, customer: r.meta?.customer, total: rm(r.amount), status: r.status })) })
+      }
+
+      // 🟢 New customer → add them as a lead (reversible).
+      let leadAdded: { id: number } | null = null
+      const known = rows.some(r =>
+        (r.category === 'lead' || r.category === 'customer') &&
+        `${r.title} ${r.meta?.customer || ''}`.toLowerCase().includes(q.customer.toLowerCase()),
+      )
+      if (!known) {
+        const lead = await runAutopilot('add-lead', {
+          op: 'insert', category: 'lead', title: q.customer, amount: q.total, status: 'new',
+          meta: { customer: q.customer, source: q.source || 'quote', contact: q.contact },
+          idempotencyKey: randomUUID(),
+        })
+        if (lead) leadAdded = { id: lead.row.id }
+      }
+
+      // 🟢 Save the draft.
+      const draft = await runAutopilot('quote-draft', { quote: q, idempotencyKey: randomUUID() })
+      if (!draft) return JSON.stringify({ status: 'error', message: 'Could not save the draft quote — try again.' })
+      const recordId = draft.result.record_id as number
+      const no = draft.result.quote_no as string
+
+      // 🟡 Ask before it becomes final (the snapshot in the payload is exactly what you approve).
+      const row = await proposeAndNotify({
+        agentKey: 'quote-finalise',
+        idempotencyKey: `quote-finalise:${recordId}`,
+        payload: { record_id: recordId, quote: { ...q, quote_no: no }, chat_id: chatId, replaces_record_id: replaces?.id ?? null },
+        chatId,
+        text: quotePreview(q, no) + (replaces ? `\n\n↩️ This replaces <b>${replaces.meta?.quote_no || replaces.title}</b> (it'll be marked superseded).` : ''),
+        expiresInH: 72,
+      })
+      return JSON.stringify({
+        status: 'proposed', zone: 'yellow', sent_buttons: !!row, quote_no: no, total: rm(q.total),
+        discount: q.discount_rm > 0 ? rm(q.discount_rm) : null,
+        lead_added: leadAdded ? { name: q.customer, undo: `/undo-${leadAdded.id}` } : null,
+        tell_user:
+          `Draft ${no} saved and the preview with Approve/Reject was sent — tell them to check it and tap ✅. ` +
+          `Nothing goes to the customer; after approval the PDF comes to the owner to forward.` +
+          (leadAdded ? ` Also mention ${q.customer} was added as a new lead (undo id given).` : ''),
+      })
+    }
+
+    // ---- 🟢 mark_quote_accepted — accepted + "schedule delivery" task, undoable. ----
+    if (name === 'mark_quote_accepted') {
+      const m = matchQuotes(rows, String(input?.quote || ''), ['quoted'])
+      if (m.length === 0) {
+        const drafts = matchQuotes(rows, String(input?.quote || ''), ['draft'])
+        return JSON.stringify(
+          drafts.length
+            ? { status: 'not_final', message: `${drafts[0].meta?.quote_no} is still a draft — approve it first (tap ✅ on its card).` }
+            : { status: 'not_found', message: `No approved quote matching "${input?.quote}".` },
+        )
+      }
+      if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which quote?', candidates: m.slice(0, 5).map(r => ({ quote: r.meta?.quote_no, customer: r.meta?.customer, total: rm(r.amount) })) })
+      const qr = m[0]
+      const done = await runAutopilot('quote-accepted', { record_id: qr.id, idempotencyKey: `quote-accepted:${qr.id}` })
+      if (!done) return JSON.stringify({ status: 'noop', message: 'That quote was already marked accepted.' })
+      return JSON.stringify({
+        status: 'done', zone: 'green', quote_no: done.result.quote_no, task: done.result.task, undo: `/undo-${done.row.id}`,
+        tell_user: 'Marked accepted and added the delivery task. Remind them to collect the deposit. Offer the /undo id.',
+      })
+    }
+
+    // ---- resend_quote_pdf — the owner's own copy again (no state change). ----
+    if (name === 'resend_quote_pdf') {
+      const m = matchQuotes(rows, String(input?.quote || ''), ['quoted', 'accepted'])
+      if (m.length === 0) return JSON.stringify({ status: 'not_found', message: `No approved quote matching "${input?.quote}".` })
+      if (m.length > 1) return JSON.stringify({ status: 'ambiguous', message: 'Which quote?', candidates: m.slice(0, 5).map(r => ({ quote: r.meta?.quote_no, customer: r.meta?.customer, total: rm(r.amount) })) })
+      const qd = m[0].meta as QuoteData
+      const ok = await sendDocument(chatId, await renderQuotePdf(qd), `${qd.quote_no} ${qd.customer}.pdf`.replace(/[\\/:*?"<>|]/g, ''), `📄 <b>${qd.quote_no}</b> · ${qd.customer} · ${rm2(qd.total)}`)
+      return JSON.stringify(ok ? { status: 'sent_to_owner', quote_no: qd.quote_no } : { status: 'error', message: 'Could not send the PDF — try again.' })
     }
 
     return JSON.stringify({ status: 'error', message: `unknown action "${name}"` })

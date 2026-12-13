@@ -113,6 +113,40 @@ export async function sendWithButtons(
   return body.result?.message_id ?? null
 }
 
+// Send a file (e.g. a quotation PDF) to a chat. Used ONLY to send documents to the
+// OWNER's own chat — never to a customer. Returns true on success. Never throws.
+export async function sendDocument(
+  chatId: string | number,
+  bytes: Uint8Array,
+  filename: string,
+  caption?: string,
+): Promise<boolean> {
+  const url = api('sendDocument')
+  if (!url) {
+    console.warn('[CFO] TELEGRAM_BOT_TOKEN not set yet — skipping sendDocument.')
+    return false
+  }
+  try {
+    const form = new FormData()
+    form.append('chat_id', String(chatId))
+    form.append('document', new Blob([bytes as BlobPart], { type: 'application/pdf' }), filename)
+    if (caption) {
+      form.append('caption', caption)
+      form.append('parse_mode', 'HTML')
+    }
+    const res = await fetch(url, { method: 'POST', body: form })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok || !body.ok) {
+      console.error('[CFO] Telegram sendDocument failed:', body.description || res.status)
+      return false
+    }
+    return true
+  } catch (e) {
+    console.error('[CFO] sendDocument threw:', e)
+    return false
+  }
+}
+
 // Acknowledge a button tap so Telegram stops the little spinner on the user's
 // button. Optional toast text. Never throws.
 export async function answerCallbackQuery(callbackId: string, text?: string) {

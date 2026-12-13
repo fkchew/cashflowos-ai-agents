@@ -39,6 +39,13 @@ export const AGENTS: AgentMeta[] = [
     emoji: '🤖',
     autonomyNote: 'Read-only Q&A over your numbers on Telegram. Answers only — never acts on money.',
   },
+  {
+    key: 'quotation',
+    label: 'Quotation Agent',
+    emoji: '📄',
+    autonomyNote:
+      '🟢 Drafts quotes from your pasted WhatsApp/email + your prices. 🟡 Every quote, discount and follow-up waits for your ✅. PDF goes to YOU, never the customer.',
+  },
   // ---- Gallery placeholders (fill from agents/gallery/*.md; all DRAFT-only) ----
   {
     key: 'overdue-invoice',
@@ -98,6 +105,19 @@ export const AGENTS: AgentMeta[] = [
 // ------------------------------------------------------------
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 import { logRun } from '@/lib/runs'
+import { sendDocument } from '@/lib/telegram'
+import {
+  type QuoteData,
+  quoteNo,
+  renderQuotePdf,
+  rm2,
+  todayMYT,
+  addDays,
+  QUOTE_VALID_DAYS,
+  QUOTE_DEPOSIT_PCT,
+  QUOTE_FOLLOWUP_DAYS,
+} from '@/lib/quotes'
+import { jarvisName } from '@/jarvis/config'
 
 export type Executor = (payload: any) => Promise<any>
 
@@ -255,7 +275,140 @@ async function draftOnly(agentKey: string, payload: any): Promise<any> {
   return result
 }
 
+// ---- The Quotation agent (agents/quotation/README.md) ----------------------
+// Three steps, each its own executor so each passes the CAS/approval funnel:
+//   quote-draft    🟢 saves the DRAFT quote row (status 'draft'). Nothing leaves.
+//   quote-finalise 🟡 runs ONLY after your ✅: stamps it 'quoted', builds the PDF
+//                  from the exact snapshot you approved, and sends it to YOUR chat.
+//   quote-accepted 🟢 marks it 'accepted' + adds a "schedule delivery" task.
+// No executor here messages a customer, takes money, invoices, or deletes.
+async function quoteDraft(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured — cannot save the quote yet.')
+  const q = payload?.quote as QuoteData
+  if (!q?.customer || !Array.isArray(q?.items)) throw new Error('quote payload is missing its data')
+  const { data, error } = await supabase
+    .from('records')
+    .insert({
+      title: `Quote — ${q.customer}`,
+      status: 'draft',
+      amount: q.total,
+      category: 'quote',
+      notes: `Draft quotation from ${q.source || 'Telegram'} — waiting for your approval`,
+      meta: { ...q, customer: q.customer, source: 'quotation-agent', enquiry_from: q.source || undefined },
+    })
+    .select()
+  if (error) throw new Error(`could not save the draft quote: ${error.message}`)
+  const id = data?.[0]?.id as number
+  const no = quoteNo(id)
+  await supabase
+    .from('records')
+    .update({ title: `Quote ${no} — ${q.customer}`, meta: { ...data![0].meta, quote_no: no } })
+    .eq('id', id)
+  const result = { kind: 'quote_draft', record_id: id, quote_no: no, customer: q.customer, total: q.total }
+  await logRun('quotation', 'ok', { step: 'draft', ...result })
+  return result
+}
+
+async function quoteFinalise(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured.')
+  const recordId = Number(payload?.record_id)
+  const snap = payload?.quote as QuoteData
+  if (!Number.isFinite(recordId) || !snap) throw new Error('finalise needs the quote record and its snapshot')
+  const issued = todayMYT()
+  const validUntil = addDays(issued, snap.valid_days || QUOTE_VALID_DAYS)
+  const no = quoteNo(recordId)
+  const final: QuoteData = { ...snap, quote_no: no, issued_on: issued, valid_until: validUntil }
+
+  const { data, error } = await supabase
+    .from('records')
+    .update({
+      title: `Quote ${no} — ${final.customer}`,
+      status: 'quoted',
+      amount: final.total,
+      due_date: validUntil,
+      notes: `Quotation approved ${issued} — valid until ${validUntil}`,
+      meta: { ...final, source: 'quotation-agent', finalised_at: new Date().toISOString() },
+    })
+    .eq('id', recordId)
+    .eq('status', 'draft') // only a draft can be finalised — once
+    .select()
+  if (error) throw new Error(`could not finalise the quote: ${error.message}`)
+  if (!data?.length) throw new Error(`quote ${no} is no longer a draft — nothing changed`)
+
+  // A revision replaces an older quote: mark the old one superseded (never deleted).
+  const replaces = Number(payload?.replaces_record_id)
+  if (Number.isFinite(replaces) && replaces > 0) {
+    await supabase.from('records').update({ status: 'superseded' }).eq('id', replaces).eq('category', 'quote')
+  }
+
+  // The PDF goes to the OWNER's chat only — you forward it to the customer.
+  let pdfSent = false
+  if (payload?.chat_id) {
+    const pdf = await renderQuotePdf(final)
+    pdfSent = await sendDocument(
+      payload.chat_id,
+      pdf,
+      `${no} ${final.customer}.pdf`.replace(/[\\/:*?"<>|]/g, ''),
+      `📄 <b>${no}</b> · ${final.customer} · <b>${rm2(final.total)}</b>\nValid until ${validUntil}. Forward this to your customer — I haven't sent it to anyone.`,
+    )
+  }
+  const result = { kind: 'quote_final', record_id: recordId, quote_no: no, customer: final.customer, total: final.total, valid_until: validUntil, pdf_sent: pdfSent }
+  await logRun('quotation', 'ok', { step: 'finalise', ...result })
+  return result
+}
+
+async function quoteAccepted(payload: any): Promise<any> {
+  if (!supabaseConfigured) throw new Error('Supabase not configured.')
+  const recordId = Number(payload?.record_id)
+  const { data, error } = await supabase
+    .from('records')
+    .update({ status: 'accepted' })
+    .eq('id', recordId)
+    .eq('category', 'quote')
+    .select()
+  if (error) throw new Error(`could not mark the quote accepted: ${error.message}`)
+  const qrow = data?.[0]
+  if (!qrow) throw new Error(`no quote #${recordId}`)
+  const no = qrow.meta?.quote_no || quoteNo(recordId)
+  const customer = qrow.meta?.customer || qrow.title
+  const title = `Schedule delivery — ${customer} (${no})`
+  const { data: t, error: tErr } = await supabase
+    .from('records')
+    .insert({
+      title,
+      status: 'open',
+      amount: 0,
+      category: 'task',
+      notes: `Quote ${no} accepted (${rm2(Number(qrow.amount))}). Collect the ${qrow.meta?.deposit_pct ?? QUOTE_DEPOSIT_PCT}% deposit, then book delivery & installation.`,
+      meta: { source: 'quotation-agent', quote_record_id: recordId, customer },
+    })
+    .select()
+  if (tErr) throw new Error(`could not add the delivery task: ${tErr.message}`)
+  const result = { kind: 'quote_accepted', record_id: t?.[0]?.id ?? null, quote_record_id: recordId, quote_no: no, task: title }
+  await logRun('quotation', 'ok', { step: 'accepted', ...result })
+  return result
+}
+
+async function quoteFollowup(payload: any): Promise<any> {
+  const result = {
+    kind: 'quote_followup' as const,
+    channel: payload?.channel || 'whatsapp',
+    quote_no: payload?.quote_no,
+    text: String(payload?.text || '').trim(),
+    ready_to_send: false as const, // you send it — the robot never does
+    drafted_at: new Date().toISOString(),
+  }
+  await logRun('quotation', 'ok', { step: 'followup-draft', quote_no: result.quote_no })
+  return result
+}
+
 export const EXECUTORS: Record<string, Executor> = {
+  // The Quotation agent — draft 🟢, finalise 🟡 (PDF to the owner only), accepted 🟢,
+  // follow-up 🟡 draft-only.
+  'quote-draft': quoteDraft,
+  'quote-finalise': quoteFinalise,
+  'quote-accepted': quoteAccepted,
+  'quote-followup': quoteFollowup,
   // The two that write money/docs (Vault = the photo pipeline, Expense = its
   // threshold specialisation). Both file into the ONE records table.
   vault: (p) => fileReceipt('vault', p),
@@ -338,4 +491,45 @@ const overdueInvoiceCheck: ScheduledCheck = {
       }),
 }
 
-export const SCHEDULED: ScheduledCheck[] = [overdueInvoiceCheck]
+// Sales · Quotation follow-up: a quote you approved (status 'quoted') with no
+// answer after QUOTE_FOLLOWUP_DAYS days → draft a polite WhatsApp nudge for YOU to
+// send. 🟡 ask-first + draft-only. Proposed ONCE per quote (stable key), so it
+// never nags you daily. Mark the quote accepted and it stops.
+const quoteFollowupCheck: ScheduledCheck = {
+  key: 'quote-followup',
+  label: 'Quotation follow-up',
+  check: (rows, today) =>
+    rows
+      .filter(
+        r =>
+          r.category === 'quote' &&
+          (r.status || '').toLowerCase() === 'quoted' &&
+          r.meta?.issued_on &&
+          daysPast(r.meta.issued_on, today) >= QUOTE_FOLLOWUP_DAYS,
+      )
+      .map(r => {
+        const no = r.meta?.quote_no || r.title
+        const who = r.meta?.customer || 'there'
+        const ago = daysPast(r.meta.issued_on, today)
+        const expired = r.meta?.valid_until && r.meta.valid_until < today
+        return {
+          idempotencyKey: `quote-followup:${r.id}`,
+          payload: {
+            row_id: r.id,
+            quote_no: no,
+            channel: 'whatsapp',
+            text:
+              `Hi ${who}, just following up on our quotation ${no} (${rm2(r.amount)}) sent on ${r.meta.issued_on}. ` +
+              (expired
+                ? `The quote has passed its validity date, but I'm happy to refresh it for you. `
+                : `It's valid until ${r.meta.valid_until}. `) +
+              `Any questions, or anything you'd like to adjust? Thank you! — ${jarvisName()}`,
+          },
+          text:
+            `📄 No reply yet on <b>${no}</b> for ${who} (${rm2(r.amount)}, sent ${ago} days ago). ` +
+            `Draft a WhatsApp follow-up for you to send?`,
+        }
+      }),
+}
+
+export const SCHEDULED: ScheduledCheck[] = [overdueInvoiceCheck, quoteFollowupCheck]

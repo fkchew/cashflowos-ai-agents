@@ -153,6 +153,22 @@ export function summarizeResult(result: any): string {
     const noun = result.category === 'task' ? 'task' : result.category === 'lead' ? 'lead' : result.category === 'cash_in' ? 'income' : 'record'
     return `✅ Added ${noun}: ${result.title}${result.record_id ? ` (#${result.record_id})` : ''}`
   }
+  // The Quotation agent.
+  if (result.kind === 'quote_draft') {
+    return `📝 Draft quote ${result.quote_no} saved for ${result.customer} (${rm(result.total)})`
+  }
+  if (result.kind === 'quote_final') {
+    return result.pdf_sent
+      ? `✅ ${result.quote_no} approved — PDF sent to you above. Forward it to ${result.customer}; I haven't sent it to anyone.`
+      : `✅ ${result.quote_no} approved (valid until ${result.valid_until}). I couldn't attach the PDF — ask me "resend ${result.quote_no}" to try again.`
+  }
+  if (result.kind === 'quote_accepted') {
+    return `🎉 ${result.quote_no} accepted — added task: ${result.task}`
+  }
+  if (result.kind === 'quote_followup') {
+    const esc = String(result.text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    return `📝 Follow-up for ${result.quote_no} — copy &amp; send it yourself on WhatsApp (nothing was sent):\n\n<code>${esc}</code>`
+  }
   if (result.kind === 'record_updated') {
     return `✅ Updated ${result.title} → ${result.status}${result.record_id ? ` (#${result.record_id})` : ''}`
   }

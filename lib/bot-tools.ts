@@ -139,14 +139,14 @@ export const BOT_TOOLS = [
     name: 'search_records',
     description:
       'Find records whose title, notes, or details match a search word. Optionally filter to one ' +
-      'category (cash_in, cash_out, lead, customer, content, task, doc).',
+      'category (cash_in, cash_out, lead, customer, content, task, doc, quote).',
     input_schema: {
       type: 'object' as const,
       properties: {
         query: { type: 'string', description: 'The word or name to look for.' },
         category: {
           type: 'string',
-          enum: ['cash_in', 'cash_out', 'lead', 'customer', 'content', 'task', 'doc'],
+          enum: ['cash_in', 'cash_out', 'lead', 'customer', 'content', 'task', 'doc', 'quote'],
           description: 'Optional — restrict the search to one category.',
         },
       },
